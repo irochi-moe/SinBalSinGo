@@ -90,14 +90,14 @@ public class ChatLogListener implements Listener {
         String whisperPrefix = findPrefix(lower, plugin.getWhisperCommandPrefixes());
         if (whisperPrefix != null) {
             int targetStart = skipSpaces(raw, whisperPrefix.length());
-            int spaceIdx = raw.indexOf(' ', targetStart);
-            if (spaceIdx >= 0) {
-                int msgStart = skipSpaces(raw, spaceIdx + 1);
-                Player target = plugin.getServer().getPlayerExact(raw.substring(targetStart, spaceIdx));
-                if (msgStart < raw.length() && target != null) {
-                    recordWhisper(player, target, raw.substring(msgStart), delivery);
-                    return;
-                }
+            int targetEnd = raw.indexOf(' ', targetStart);
+            if (targetEnd < 0) targetEnd = raw.length();
+            Player target = plugin.getServer().getPlayerExact(raw.substring(targetStart, targetEnd));
+            if (target != null) {
+                // An online first word makes this a whisper even with no text, so it is never read as a reply.
+                int msgStart = skipSpaces(raw, targetEnd);
+                if (msgStart < raw.length()) recordWhisper(player, target, raw.substring(msgStart), delivery);
+                return;
             }
         }
 
@@ -139,6 +139,8 @@ public class ChatLogListener implements Listener {
     private void recordWhisper(Player sender, Player target, String message, Delivery delivery) {
         plugin.getChatHistory().addWhisper(sender.getUniqueId(), sender.getName(), target.getName(), message,
                 delivery == Delivery.FILTERED, delivery == Delivery.BLOCKED);
+        // A cancelled command never ran, so the whisper plugin's reply target did not move.
+        if (delivery != Delivery.SENT) return;
         lastWhisperPartner.put(sender.getUniqueId(), target.getName());
         lastWhisperPartner.put(target.getUniqueId(), sender.getName());
     }

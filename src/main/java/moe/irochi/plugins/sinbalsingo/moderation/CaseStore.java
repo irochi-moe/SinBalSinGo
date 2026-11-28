@@ -76,11 +76,13 @@ public final class CaseStore implements AutoCloseable {
             c.enforcement = Enforcement.UNKNOWN;
             c.executionOutcome = INTERRUPTED;
             c.discordDirty = true;
+            c.deliveryAttempts = 0;
         }
         if (c.automaticEnforcement == Enforcement.DISPATCHING) {
             c.automaticEnforcement = Enforcement.UNKNOWN;
             c.automaticOutcome = INTERRUPTED;
             c.discordDirty = true;
+            c.deliveryAttempts = 0;
         }
     }
 
@@ -125,8 +127,11 @@ public final class CaseStore implements AutoCloseable {
                 out.force(true);
             }
             Files.move(temp, dest, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            try (FileChannel dir = FileChannel.open(directory, StandardOpenOption.READ)) {
-                dir.force(true);
+            // Windows cannot open a directory as a channel (KAFKA-13391); there the rename is atomic but not forced to disk.
+            if (!System.getProperty("os.name").startsWith("Windows")) {
+                try (FileChannel dir = FileChannel.open(directory, StandardOpenOption.READ)) {
+                    dir.force(true);
+                }
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);

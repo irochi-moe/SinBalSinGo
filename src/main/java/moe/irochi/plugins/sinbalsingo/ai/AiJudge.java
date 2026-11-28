@@ -1,6 +1,6 @@
 package moe.irochi.plugins.sinbalsingo.ai;
 
-import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import moe.irochi.plugins.sinbalsingo.ChatHistory;
 import moe.irochi.plugins.sinbalsingo.moderation.Assessment;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Report;
@@ -43,7 +43,9 @@ public class AiJudge {
     public CompletableFuture<Assessment> judge(UUID target, String name, List<Report> reports,
                                                List<ChatHistory.Entry> context, Set<String> fresh) {
         List<String> contextOnly = context.stream().map(ChatHistory.Entry::id).filter(id -> !fresh.contains(id)).toList();
-        String data = new Gson().toJson(new Request(target, name, reports, context, fresh, contextOnly));
+        // Evidence must reach the model verbatim; HTML-safe escaping would hide characters such as ' and <.
+        String data = new GsonBuilder().disableHtmlEscaping().create()
+                .toJson(new Request(target, name, reports, context, fresh, contextOnly));
         CompletableFuture<Assessment> result =
                 CompletableFuture.failedFuture(new IllegalStateException("AI unavailable or invalid assessment"));
         for (AiProvider p : providers) {

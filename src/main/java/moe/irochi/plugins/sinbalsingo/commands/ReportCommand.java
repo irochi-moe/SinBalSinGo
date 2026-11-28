@@ -100,6 +100,7 @@ public class ReportCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) {
             String prefix = args[0].toLowerCase(Locale.ROOT);
             return plugin.getServer().getOnlinePlayers().stream()
+                    .filter(p -> !(sender instanceof Player viewer) || viewer.canSee(p))
                     .map(Player::getName)
                     .filter(name -> !name.equalsIgnoreCase(sender.getName())
                             && name.toLowerCase(Locale.ROOT).startsWith(prefix))

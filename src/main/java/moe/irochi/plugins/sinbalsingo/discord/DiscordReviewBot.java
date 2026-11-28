@@ -95,7 +95,7 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
                 if (x.pending()) x.reviewState = ReviewState.SENT;
                 // The case may have moved on while the card was being sent.
                 x.discordDirty = x.decision != c.decision || x.enforcement != c.enforcement
-                        || x.automaticEnforcement != c.automaticEnforcement || x.audit.size() != c.audit.size();
+                        || x.automaticEnforcement != c.automaticEnforcement || x.reports.size() != c.reports.size();
             });
             return c.discordThreadPosted ? CompletableFuture.completedFuture(null) : postChat(c, message);
         }).thenRun(() -> service.store.update(c.id, x -> {
@@ -127,6 +127,7 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
         event.deferReply(true).queue(hook -> service.execute(() -> {
             String result = view.tr("권한이 없거나, 이미 처리됐거나 내용이 바뀐 신고입니다.",
                     "You lack permission, or this report was already handled or has changed.");
+            ModerationCase decided = null;
             try {
                 Set<String> memberRoles = new HashSet<>();
                 if (event.getMember() != null) event.getMember().getRoles().forEach(r -> memberRoles.add(r.getId()));
@@ -138,15 +139,17 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
                 } else if (CaseEngine.authorizedModerator(actualGuild, event.getChannelId(), memberRoles, guild, channel, roles)
                         && service.engine.decide(parts[0], actualGuild, event.getChannelId(), event.getMessageId(),
                                 event.getUser().getId(), parts[1])) {
-                    ModerationCase c = service.store.get(parts[0]);
-                    service.notifyStaff(c);
+                    decided = service.store.get(parts[0]);
                     result = view.tr("저장했습니다. 처리 결과는 신고 메시지에 표시됩니다.", "Saved. The result will show on the report message.");
                 }
-            } catch (Exception e) {
-                result = view.tr("저장하지 못했습니다. 처벌이 적용됐는지 알 수 없으니 신고 메시지를 확인하세요.",
-                        "Couldn't save. Check the report message to see whether the punishment was applied.");
+            } catch (RuntimeException e) {
+                hook.editOriginal(view.tr("저장하지 못했습니다. 처벌이 적용됐는지 알 수 없으니 신고 메시지를 확인하세요.",
+                        "Couldn't save. Check the report message to see whether the punishment was applied."))
+                        .setAllowedMentions(List.of()).queue();
+                throw e;
             }
             hook.editOriginal(result).setAllowedMentions(List.of()).queue();
+            if (decided != null) service.notifyStaff(decided);
         }));
     }
 

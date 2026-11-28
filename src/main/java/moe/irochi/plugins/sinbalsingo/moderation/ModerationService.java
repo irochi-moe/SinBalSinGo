@@ -28,8 +28,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 public final class ModerationService implements AutoCloseable {
 
@@ -45,7 +43,6 @@ public final class ModerationService implements AutoCloseable {
     });
     private final Set<String> assessing = new HashSet<>();
     private final Set<String> delivering = new HashSet<>();
-    private final Set<String> notifySwitches;
     private final Routing.Config config;
     private final boolean automatic;
     private final boolean korean;
@@ -61,8 +58,6 @@ public final class ModerationService implements AutoCloseable {
         Path root = plugin.getDataFolder().toPath().toAbsolutePath().normalize();
         Path storage = root.resolve(cfg.getString("moderation.persistence-directory")).normalize();
         if (!storage.startsWith(root)) throw new IllegalArgumentException("moderation.persistence-directory는 플러그인 폴더 안이어야 합니다.");
-        notifySwitches = Stream.of("notify-yes", "notify-no", "notify-consider", "notify-error")
-                .filter(cfg::getBoolean).collect(Collectors.toSet());
         automatic = cfg.getBoolean("moderation.automatic-enforcement");
         maxAttempts = Math.max(1, cfg.getInt("moderation.max-attempts"));
         retrySeconds = Math.max(5, cfg.getInt("moderation.retry-seconds"));
@@ -187,7 +182,7 @@ public final class ModerationService implements AutoCloseable {
                 x.retryAfter = retryAt();
                 if (x.pending() && x.discordMessage.isEmpty()) x.reviewState = ReviewState.DELIVERY_FAILED;
             });
-            notifyStaff(failed);
+            notifyStaff(failed, "delivery-failed", failed.chosen);
         }));
     }
 
@@ -207,16 +202,16 @@ public final class ModerationService implements AutoCloseable {
                     try {
                         if (error == null) engine.assessed(c.id, assessment, config, automatic);
                         else assessmentFailed(c.id, "AI_OR_SCHEMA");
-                        notifyStaff(store.get(c.id));
                     } catch (RuntimeException e) {
                         try {
                             assessmentFailed(c.id, "ASSESSMENT_ROUTING_OR_STORAGE");
                         } catch (RuntimeException persistenceFailure) {
-                            plugin.getLogger().severe("심사 실패를 저장하지 못했습니다.");
+                            e.addSuppressed(persistenceFailure);
                         }
                         throw e;
                     }
-                    // Outside the try: a delivery failure must not mark a completed assessment as failed.
+                    // Outside the try: a notice or delivery failure must not mark a completed assessment as failed.
+                    notifyStaff(store.get(c.id));
                     tick();
                 }));
     }
@@ -290,8 +285,10 @@ public final class ModerationService implements AutoCloseable {
     }
 
     private void notifyStaff(ModerationCase c, String notice, Routing.Action action) {
-        if (!plugin.isEnabled() || !notifySwitches.contains(StaffNotice.notifySwitch(notice))) return;
+        if (!plugin.isEnabled()) return;
         plugin.getServer().getGlobalRegionScheduler().run(plugin, task -> {
+            // Read on each notice so /sinbalsingo reload applies.
+            if (!plugin.getConfig().getBoolean(StaffNotice.notifySwitch(notice))) return;
             for (Player staff : plugin.getServer().getOnlinePlayers()) {
                 staff.getScheduler().run(plugin, t -> {
                     if (staff.hasPermission("irochi.sinbalsingo.notify")) {

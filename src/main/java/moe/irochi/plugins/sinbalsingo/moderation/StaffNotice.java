@@ -13,7 +13,6 @@ final class StaffNotice {
         if (c.assessmentState == AssessmentState.FAILED) return "assessment-failed";
         if (c.enforcement == Enforcement.FAILED) return "action-failed";
         if (c.enforcement == Enforcement.UNKNOWN) return "action-unknown";
-        if (c.failure.equals("DISCORD_DELIVERY")) return "delivery-failed";
         if (c.decision == Decision.DISMISSED) return c.automaticAction == null ? "dismissed" : "rest-dismissed";
         if (c.decision == Decision.NONE) return "review-pending";
         return c.enforcement == Enforcement.CONFIRMED ? "action-taken" : "action-running";

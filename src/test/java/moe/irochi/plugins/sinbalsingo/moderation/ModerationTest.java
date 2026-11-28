@@ -278,10 +278,12 @@ class ModerationTest {
             }
             assertNotNull(engine.claimEnforcement(c.id));
             assertNull(engine.claimEnforcement(c.id));
+            store.update(c.id, x -> x.deliveryAttempts = 3);
         }
         try (var recovered = new CaseStore(temp)) {
             var c = recovered.all().get(0);
             assertEquals(Enforcement.UNKNOWN, c.enforcement);
+            assertEquals(0, c.deliveryAttempts, "the card must show the result is unknown");
             assertNull(new CaseEngine(recovered).claimEnforcement(c.id));
         }
     }
@@ -381,11 +383,13 @@ class ModerationTest {
             interrupted = engine.submit(target, "Player", List.of(e), report()).id;
             engine.assessed(interrupted, mixed(e), rules(WARN), true);
             engine.claimAutomaticPart(interrupted);
+            store.update(interrupted, x -> x.deliveryAttempts = 3);
             assertEquals(0, store.deleteOlderThan(System.currentTimeMillis() + 1, id -> false),
                     "cases with an automatic part to finish are kept");
         }
         try (var store = new CaseStore(temp)) {
             assertEquals(Enforcement.UNKNOWN, store.get(interrupted).automaticEnforcement);
+            assertEquals(0, store.get(interrupted).deliveryAttempts, "the card must show the result is unknown");
             assertNull(new CaseEngine(store).claimAutomaticPart(interrupted));
             assertTrue(store.get(interrupted).pending(), "the moderators' part is unaffected");
         }
@@ -505,11 +509,7 @@ class ModerationTest {
                     c.assessmentState = AssessmentState.COMPLETE;
                     c.reviewState = ReviewState.PENDING;
                 }),
-                new Expect("delivery-failed", "notify-error", () -> c.failure = "DISCORD_DELIVERY"),
-                new Expect("dismissed", "notify-no", () -> {
-                    c.failure = "";
-                    c.decision = Decision.DISMISSED;
-                }),
+                new Expect("dismissed", "notify-no", () -> c.decision = Decision.DISMISSED),
                 new Expect("rest-dismissed", "notify-no", () -> c.automaticAction = WARN),
                 new Expect("action-running", "notify-yes", () -> {
                     c.decision = Decision.CONFIRMED;
@@ -539,6 +539,8 @@ class ModerationTest {
         assertEquals("automatic-part-taken", StaffNotice.ofAutomaticPart(c));
         assertEquals("notify-yes", StaffNotice.notifySwitch("automatic-part-taken"));
         langs.forEach(lang -> assertTrue(lang.contains("\n    automatic-part-taken: '")));
+        assertEquals("notify-error", StaffNotice.notifySwitch("delivery-failed"));
+        langs.forEach(lang -> assertTrue(lang.contains("\n    delivery-failed: '")));
     }
 
     @Test void punishmentNamesFollowTheModeratorsLanguage() {
@@ -591,5 +593,60 @@ class ModerationTest {
             assertNotNull(store.get(busy));
             assertNotNull(store.get(recent));
         }
+    }
+
+    @Test void aDecidedCaseIsNotReportedAsUndeliveredAfterAnEarlierDeliveryFailure() {
+        var c = new ModerationCase();
+        c.assessmentState = AssessmentState.COMPLETE;
+        c.failure = "DISCORD_DELIVERY";
+        c.decision = Decision.CONFIRMED;
+        c.enforcement = Enforcement.CONFIRMED;
+        assertEquals("action-taken", StaffNotice.of(c));
+    }
+
+    @Test void aJoiningReportRefreshesTheCard() throws Exception {
+        try (var store = new CaseStore(temp)) {
+            var engine = new CaseEngine(store);
+            var e = entry("뭐하노");
+            var c = review(store, engine, e);
+            assertFalse(c.discordDirty);
+            engine.submit(target, "Player", List.of(e), report());
+            assertTrue(store.get(c.id).discordDirty, "the card lists the reporters");
+        }
+    }
+
+    @Test void eachNewStateGetsAFreshDeliveryBudget() throws Exception {
+        try (var store = new CaseStore(temp)) {
+            var engine = new CaseEngine(store);
+            var c = review(store, engine, entry("뭐하노"));
+            store.update(c.id, x -> x.deliveryAttempts = 3);
+            assertTrue(press(engine, c, "confirm:0"));
+            assertEquals(0, store.get(c.id).deliveryAttempts, "the decision must reach the card");
+            engine.claimEnforcement(c.id);
+            store.update(c.id, x -> x.deliveryAttempts = 3);
+            engine.dispatchResult(c.id, Enforcement.CONFIRMED, "Command dispatched");
+            assertEquals(0, store.get(c.id).deliveryAttempts, "the result must reach the card");
+
+            var e = entry("씨발 너는 인간 쓰레기야");
+            var id = engine.submit(target, "Player", List.of(e), report()).id;
+            engine.assessed(id, mixed(e), rules(WARN, MUTE, LONG_MUTE), true);
+            engine.claimAutomaticPart(id);
+            store.update(id, x -> x.deliveryAttempts = 3);
+            engine.automaticPartResult(id, Enforcement.CONFIRMED, "Command dispatched");
+            assertEquals(0, store.get(id).deliveryAttempts, "the automatic result must reach the card");
+        }
+    }
+
+    @Test void evidenceReachesTheModelVerbatim() throws Exception {
+        var e = entry("don't <3 a=b & c");
+        var a = assessment(e, "R01", NOT_VIOLATION, 0, 0);
+        List<String> sent = new ArrayList<>();
+        var judge = new AiJudge(Logger.getAnonymousLogger());
+        judge.configure(List.of(provider("p", (system, data) -> {
+            sent.add(data);
+            return CompletableFuture.completedFuture(CaseStore.JSON.toJson(a));
+        })));
+        assertEquals(a, judge.judge(target, "Player", List.of(), List.of(e), Set.of(e.id())).get());
+        assertTrue(sent.get(0).contains("don't <3 a=b & c"), sent.get(0));
     }
 }

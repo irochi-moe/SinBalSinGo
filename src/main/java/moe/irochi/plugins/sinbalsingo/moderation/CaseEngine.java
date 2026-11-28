@@ -34,7 +34,10 @@ public final class CaseEngine {
         if (fresh.isEmpty()) {
             ModerationCase existing = prior.stream().filter(c -> c.fresh.stream().anyMatch(targetIds::contains))
                     .max(Comparator.comparingLong(c -> c.created)).orElseThrow();
-            return store.update(existing.id, c -> c.reports.add(report));
+            return store.update(existing.id, c -> {
+                c.reports.add(report);
+                c.discordDirty = true;
+            });
         }
 
         ModerationCase c = new ModerationCase();
@@ -93,6 +96,8 @@ public final class CaseEngine {
         store.update(id, x -> {
             audit(x, actor, dismiss ? "dismiss" : "confirm");
             x.discordDirty = true;
+            // A new state to show gets a fresh delivery budget, or a card that used it up never shows the decision.
+            x.deliveryAttempts = 0;
             x.decision = dismiss ? Decision.DISMISSED : Decision.CONFIRMED;
             x.enforcement = dismiss ? Enforcement.NONE : Enforcement.READY;
             if (!dismiss) x.chosen = chosen;
@@ -136,6 +141,7 @@ public final class CaseEngine {
             x.enforcement = result;
             x.executionOutcome = detail;
             x.discordDirty = true;
+            x.deliveryAttempts = 0;
         });
     }
 
@@ -154,6 +160,7 @@ public final class CaseEngine {
             x.automaticEnforcement = result;
             x.automaticOutcome = detail;
             x.discordDirty = true;
+            x.deliveryAttempts = 0;
         });
     }
 
