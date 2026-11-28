@@ -87,7 +87,7 @@ public final class ModerationService implements AutoCloseable {
         List<Routing.Action> actions = new ArrayList<>();
         for (Map<?, ?> item : cfg.getMapList("moderation.actions")) {
             Map<String, String> labels = Routing.labels(item.get("label"));
-            // Discord shows the Korean name.
+            // Shown where a language has no name: ko, else the first listed.
             String label = item.get("label") instanceof Map<?, ?>
                     ? labels.getOrDefault("ko", labels.values().stream().findFirst().orElse(""))
                     : Objects.toString(item.get("label"), "").trim();

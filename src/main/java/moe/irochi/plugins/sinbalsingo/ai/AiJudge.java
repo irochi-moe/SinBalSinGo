@@ -63,7 +63,7 @@ public class AiJudge {
         }
         return request.thenApply(text -> Assessment.parse(text, context, target)).whenComplete((a, e) -> {
             // Provider errors may contain credentials or submitted evidence. Never log their body/message.
-            if (e != null) logger.warning(p.name() + " 심사 실패 — 다른 제공자가 설정되어 있으면 그쪽에 요청합니다.");
+            if (e != null) logger.warning(p.name() + " 심사 실패");
         });
     }
 }

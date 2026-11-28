@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** All transitions serialize through this engine; persistence commits before commands can be scheduled. */
+/** Decision and enforcement changes go through this engine; an action is saved as DISPATCHING before its command is scheduled. */
 public final class CaseEngine {
 
     private final CaseStore store;
@@ -26,7 +26,7 @@ public final class CaseEngine {
     public synchronized ModerationCase submit(UUID target, String name, List<ChatHistory.Entry> evidence, Report report) {
         Set<String> targetIds = new HashSet<>();
         evidence.stream().filter(e -> target.equals(e.senderId())).forEach(e -> targetIds.add(e.id()));
-        if (targetIds.isEmpty()) throw new IllegalArgumentException("Missing target evidence");
+        if (targetIds.isEmpty()) throw new IllegalArgumentException("신고 대상의 채팅 기록이 없습니다.");
 
         Set<String> fresh = new HashSet<>(targetIds);
         List<ModerationCase> prior = store.all().stream().filter(c -> c.target.equals(target)).toList();

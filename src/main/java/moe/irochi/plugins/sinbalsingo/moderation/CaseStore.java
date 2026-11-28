@@ -109,7 +109,7 @@ public final class CaseStore implements AutoCloseable {
     public synchronized ModerationCase update(String id, Consumer<ModerationCase> change) {
         ensureOpen();
         ModerationCase c = get(id);
-        if (c == null) throw new IllegalStateException("Unknown case");
+        if (c == null) throw new IllegalStateException("사건을 찾을 수 없습니다.");
         change.accept(c);
         persist(c);
         cases.put(id, copy(c));
@@ -187,7 +187,7 @@ public final class CaseStore implements AutoCloseable {
     }
 
     private void ensureOpen() {
-        if (closed) throw new IllegalStateException("Case store closed");
+        if (closed) throw new IllegalStateException("신고 저장소가 닫혔습니다.");
     }
 
     @Override
