@@ -91,7 +91,8 @@ public final class CaseStore implements AutoCloseable {
     }
 
     public synchronized List<ModerationCase> all() {
-        return cases.values().stream().map(this::copy).toList();
+        // Stored cases are replaced on update, never mutated, so they can be shared read-only.
+        return List.copyOf(cases.values());
     }
 
     public synchronized ModerationCase get(String id) {

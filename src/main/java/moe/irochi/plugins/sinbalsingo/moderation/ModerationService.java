@@ -320,7 +320,11 @@ public final class ModerationService implements AutoCloseable {
     /** Gives every case its attempts back, for use once an AI or Discord outage is fixed. */
     public void retryAll() {
         execute(() -> {
+            long now = System.currentTimeMillis();
             for (ModerationCase c : store.all()) {
+                // Each rewrite costs two fsyncs, so skip cases with nothing to reset.
+                if (c.deliveryAttempts == 0 && c.retryAfter <= now
+                        && (c.assessmentState == AssessmentState.COMPLETE || c.assessmentAttempts == 0)) continue;
                 store.update(c.id, x -> {
                     x.assessmentAttempts = 0;
                     x.deliveryAttempts = 0;
