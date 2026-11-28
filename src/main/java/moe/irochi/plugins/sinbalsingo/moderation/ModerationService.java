@@ -45,7 +45,6 @@ public final class ModerationService implements AutoCloseable {
     private final Set<String> delivering = new HashSet<>();
     private final Routing.Config config;
     private final boolean automatic;
-    private final boolean korean;
     private final boolean koreanReason;
     private final int maxAttempts;
     private final int retrySeconds;
@@ -63,12 +62,11 @@ public final class ModerationService implements AutoCloseable {
         retrySeconds = Math.max(5, cfg.getInt("moderation.retry-seconds"));
         deleteAfterDays = Math.max(1, cfg.getInt("moderation.delete-after-days"));
         config = new Routing.Config(ruleConfigs(cfg), actions(cfg));
-        korean = "ko".equals(cfg.getString("discord.language"));
         koreanReason = "ko".equals(cfg.getString("moderation.reason-language"));
 
         store = new CaseStore(storage);
         engine = new CaseEngine(store);
-        bot = new DiscordReviewBot(plugin, this, korean);
+        bot = new DiscordReviewBot(plugin, this);
         worker.scheduleWithFixedDelay(() -> safe(this::tick), 2, 5, TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(() -> safe(this::deleteExpired), 0, 1, TimeUnit.HOURS);
     }

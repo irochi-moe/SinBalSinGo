@@ -1,5 +1,6 @@
 package moe.irochi.plugins.sinbalsingo.ai;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -7,6 +8,8 @@ import com.google.gson.JsonParser;
 import moe.irochi.plugins.sinbalsingo.moderation.Policy;
 
 import java.net.http.HttpClient;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 public record GeminiProvider(HttpClient http, String apiKey, String model, int maxTokens,
@@ -32,11 +35,6 @@ public record GeminiProvider(HttpClient http, String apiKey, String model, int m
     }
 
     @Override
-    public boolean isConfigured() {
-        return !apiKey.isBlank();
-    }
-
-    @Override
     public CompletableFuture<String> requestJudgement(String systemPrompt, String userContent) {
         String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
         return AiProvider.post(http, url, timeoutSeconds, buildBody(systemPrompt, userContent), "x-goog-api-key", apiKey)
@@ -44,44 +42,25 @@ public record GeminiProvider(HttpClient http, String apiKey, String model, int m
     }
 
     String buildBody(String systemPrompt, String userContent) {
+        Gson gson = new Gson();
         JsonObject body = BASE.deepCopy();
         JsonObject generation = body.getAsJsonObject("generationConfig");
         generation.add("responseJsonSchema", Policy.schema());
         generation.addProperty("maxOutputTokens", maxTokens);
-        if (!thinkingLevel.isBlank()) {
-            JsonObject thinking = new JsonObject();
-            thinking.addProperty("thinkingLevel", thinkingLevel);
-            generation.add("thinkingConfig", thinking);
-        }
+        if (!thinkingLevel.isBlank()) generation.add("thinkingConfig", gson.toJsonTree(Map.of("thinkingLevel", thinkingLevel)));
         if (!safetyBlockNone) body.remove("safetySettings");
 
-        body.add("system_instruction", content(null, systemPrompt));
-        JsonArray contents = new JsonArray();
-        contents.add(content("user", userContent));
-        body.add("contents", contents);
+        body.add("system_instruction", gson.toJsonTree(Map.of("parts", List.of(Map.of("text", systemPrompt)))));
+        body.add("contents", gson.toJsonTree(List.of(
+                Map.of("role", "user", "parts", List.of(Map.of("text", userContent))))));
         return body.toString();
-    }
-
-    private static JsonObject content(String role, String text) {
-        JsonObject part = new JsonObject();
-        part.addProperty("text", text);
-        JsonArray parts = new JsonArray();
-        parts.add(part);
-        JsonObject content = new JsonObject();
-        if (role != null) content.addProperty("role", role);
-        content.add("parts", parts);
-        return content;
     }
 
     private static String extractText(String body) {
         JsonArray candidates = JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("candidates");
         if (candidates == null || candidates.isEmpty()) throw new IllegalStateException("No candidates");
 
-        JsonObject candidate = candidates.get(0).getAsJsonObject();
-        String finishReason = candidate.has("finishReason") ? candidate.get("finishReason").getAsString() : "";
-        if ("MAX_TOKENS".equals(finishReason)) throw new IllegalStateException("Truncated at ai.max-tokens");
-
-        JsonObject content = candidate.getAsJsonObject("content");
+        JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
         JsonArray parts = content != null ? content.getAsJsonArray("parts") : null;
         if (parts != null) {
             for (JsonElement element : parts) {
@@ -90,6 +69,6 @@ public record GeminiProvider(HttpClient http, String apiKey, String model, int m
                 if (!thought && part.has("text")) return part.get("text").getAsString();
             }
         }
-        throw new IllegalStateException("No text (finishReason " + finishReason + ")");
+        throw new IllegalStateException("No text");
     }
 }

@@ -20,8 +20,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class ReportCommand implements CommandExecutor, TabCompleter {
 
-    private static final MiniMessage MM = MiniMessage.miniMessage();
-
     private final SinBalSinGo plugin;
     private final ConcurrentHashMap<UUID, Long> lastReport = new ConcurrentHashMap<>();
 
@@ -56,7 +54,7 @@ public class ReportCommand implements CommandExecutor, TabCompleter {
                 .reduce((first, last) -> last).orElse(null);
         if (identity == null) {
             reporter.sendMessage(lang.get(reporter, "report.no-history",
-                    Map.of("target", MM.escapeTags(target))));
+                    Map.of("target", MiniMessage.miniMessage().escapeTags(target))));
             return true;
         }
         long now = System.currentTimeMillis();
@@ -82,13 +80,10 @@ public class ReportCommand implements CommandExecutor, TabCompleter {
     }
 
     private long checkCooldown(Player reporter) {
-        if (reporter.hasPermission("irochi.sinbalsingo.cooldown.bypass")) return 0;
-
-        long cooldownMs = plugin.getReportCooldownSeconds() * 1000L;
-        if (cooldownMs <= 0) return 0;
-
         long now = System.currentTimeMillis();
+        long cooldownMs = plugin.getReportCooldownSeconds() * 1000L;
         lastReport.values().removeIf(time -> now - time >= cooldownMs);
+        if (cooldownMs <= 0 || reporter.hasPermission("irochi.sinbalsingo.cooldown.bypass")) return 0;
 
         Long last = lastReport.get(reporter.getUniqueId());
         return last == null ? 0 : (cooldownMs - (now - last) + 999) / 1000;

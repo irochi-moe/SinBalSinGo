@@ -101,7 +101,6 @@ public final class CaseStore implements AutoCloseable {
 
     public synchronized void insert(ModerationCase c) {
         ensureOpen();
-        if (cases.containsKey(c.id)) throw new IllegalStateException("Duplicate case");
         persist(c);
         cases.put(c.id, copy(c));
     }

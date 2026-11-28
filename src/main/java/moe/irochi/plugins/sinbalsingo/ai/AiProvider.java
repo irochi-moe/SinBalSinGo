@@ -14,7 +14,11 @@ public interface AiProvider {
 
     String model();
 
-    boolean isConfigured();
+    String apiKey();
+
+    default boolean isConfigured() {
+        return !apiKey().isBlank();
+    }
 
     CompletableFuture<String> requestJudgement(String systemPrompt, String userContent);
 

@@ -32,10 +32,10 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
     private final ReviewMessage view;
     private final JDA jda;
 
-    public DiscordReviewBot(SinBalSinGo plugin, ModerationService service, boolean korean) {
+    public DiscordReviewBot(SinBalSinGo plugin, ModerationService service) {
         this.service = service;
-        view = new ReviewMessage(korean);
         var cfg = plugin.getConfig();
+        view = new ReviewMessage("ko".equals(cfg.getString("discord.language")));
         guild = cfg.getString("discord.guild-id");
         channel = cfg.getString("discord.channel-id");
         roles = Set.copyOf(cfg.getStringList("discord.moderator-role-ids"));

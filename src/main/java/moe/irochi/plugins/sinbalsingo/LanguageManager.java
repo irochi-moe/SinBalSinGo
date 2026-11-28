@@ -22,7 +22,6 @@ import java.util.Set;
 
 public class LanguageManager {
 
-    private static final MiniMessage MM = MiniMessage.miniMessage();
     private static final String[] BUNDLED = {"en", "ko", "ja"};
 
     private final JavaPlugin plugin;
@@ -114,7 +113,7 @@ public class LanguageManager {
         for (Map.Entry<String, String> entry : placeholders.entrySet()) {
             raw = raw.replace("{" + entry.getKey() + "}", entry.getValue());
         }
-        return MM.deserialize(raw);
+        return MiniMessage.miniMessage().deserialize(raw);
     }
 
     public List<String> getList(CommandSender sender, String key) {

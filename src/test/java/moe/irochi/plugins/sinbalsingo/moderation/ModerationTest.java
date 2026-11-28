@@ -104,7 +104,7 @@ class ModerationTest {
         return new AiProvider() {
             public String name() { return name; }
             public String model() { return "fake"; }
-            public boolean isConfigured() { return true; }
+            public String apiKey() { return "key"; }
             public CompletableFuture<String> requestJudgement(String system, String data) { return answer.apply(system, data); }
         };
     }

@@ -1,11 +1,14 @@
 package moe.irochi.plugins.sinbalsingo.ai;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import moe.irochi.plugins.sinbalsingo.moderation.Policy;
 
 import java.net.http.HttpClient;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 public record OpenAiProvider(HttpClient http, String apiKey, String model,
@@ -25,11 +28,6 @@ public record OpenAiProvider(HttpClient http, String apiKey, String model,
     }
 
     @Override
-    public boolean isConfigured() {
-        return !apiKey.isBlank();
-    }
-
-    @Override
     public CompletableFuture<String> requestJudgement(String systemPrompt, String userContent) {
         return AiProvider.post(http, "https://api.openai.com/v1/chat/completions", timeoutSeconds,
                 buildBody(systemPrompt, userContent), "authorization", "Bearer " + apiKey)
@@ -42,18 +40,10 @@ public record OpenAiProvider(HttpClient http, String apiKey, String model,
         body.addProperty("model", model);
         if (!reasoningEffort.isBlank()) body.addProperty("reasoning_effort", reasoningEffort);
         body.addProperty("max_completion_tokens", maxTokens);
-        JsonArray messages = new JsonArray();
-        messages.add(message("system", systemPrompt));
-        messages.add(message("user", userContent));
-        body.add("messages", messages);
+        body.add("messages", new Gson().toJsonTree(List.of(
+                Map.of("role", "system", "content", systemPrompt),
+                Map.of("role", "user", "content", userContent))));
         return body.toString();
-    }
-
-    private static JsonObject message(String role, String content) {
-        JsonObject message = new JsonObject();
-        message.addProperty("role", role);
-        message.addProperty("content", content);
-        return message;
     }
 
     private static String extractText(String body) {
