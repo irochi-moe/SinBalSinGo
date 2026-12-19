@@ -32,10 +32,8 @@ moderation:
   notify:
     review-pending: '<aqua>[SinBalSinGo] <gray>The report on <white>{target}<gray> is <yellow>awaiting review in Discord<gray>.'
     dismissed: '<aqua>[SinBalSinGo] <gray>The report on <white>{target}<gray> found no violation and was closed.'
-    rest-dismissed: '<aqua>[SinBalSinGo] <gray>The rest of the report on <white>{target}<gray> found no violation and was closed with no further punishment.'
     action-running: '<aqua>[SinBalSinGo] <gray>Applying <yellow>{action}<gray> to <white>{target}<gray>.'
     action-taken: '<aqua>[SinBalSinGo] <gray>Applied <green>{action}<gray> to <white>{target}<gray>.'
-    automatic-part-taken: '<aqua>[SinBalSinGo] <gray>Automatically applied <green>{action}<gray> to <white>{target}<gray>. The rest is <yellow>awaiting review in Discord<gray>.'
     action-failed: '<aqua>[SinBalSinGo] <red>Couldn''t apply {action} to {target}. Handle it manually.'
     action-unknown: '<aqua>[SinBalSinGo] <red>Couldn''t tell if {action} was applied to {target}. Check in game instead of running it again, or they may be punished twice.'
     assessment-failed: '<aqua>[SinBalSinGo] <red>The AI couldn''t assess the report on {target}. If every retry fails, check the AI settings and run /sinbalsingo retry.'

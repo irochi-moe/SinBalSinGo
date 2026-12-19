@@ -5,22 +5,17 @@ import moe.irochi.plugins.sinbalsingo.moderation.Assessment;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Audit;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Decision;
-import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Enforcement;
 import moe.irochi.plugins.sinbalsingo.moderation.Policy;
 import moe.irochi.plugins.sinbalsingo.moderation.Routing;
 import net.dv8tion.jda.api.EmbedBuilder;
+import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.interactions.components.ActionRow;
 import net.dv8tion.jda.api.interactions.components.buttons.Button;
-import net.dv8tion.jda.api.utils.FileUpload;
-import net.dv8tion.jda.api.utils.messages.MessageCreateBuilder;
-import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -33,21 +28,9 @@ import java.util.stream.Collectors;
  */
 public final class ReviewMessage {
 
-    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-            .withZone(ZoneId.systemDefault());
+    private static final int GREY = 0x95A5A6, GREEN = 0x2ECC71, BLUE = 0x3498DB, ORANGE = 0xE67E22, RED = 0xE74C3C;
 
-    /** Card colors, from what least needs a moderator's attention to what most does. */
-    private enum Tone {
-        GREY(0x95A5A6), GREEN(0x2ECC71), BLUE(0x3498DB), ORANGE(0xE67E22), RED(0xE74C3C);
-
-        final int rgb;
-
-        Tone(int rgb) {
-            this.rgb = rgb;
-        }
-    }
-
-    private record Status(Tone tone, String title, String detail) {}
+    private record Status(int color, String title, String detail) {}
 
     private final boolean korean;
 
@@ -61,33 +44,19 @@ public final class ReviewMessage {
 
     public MessageEmbed card(ModerationCase c) {
         Status status = status(c);
-        Set<String> cited = c.reviewableFindings().stream()
-                .flatMap(i -> c.assessment.findings().get(i).evidenceIds().stream()).collect(Collectors.toSet());
+        // The recommendation follows the most severe finding, so that one is shown first and cut last.
+        List<Assessment.Finding> findings = c.reviewableFindings().stream()
+                .sorted(Comparator.comparingInt(Assessment.Finding::severity).reversed()).toList();
+        Set<String> cited = findings.stream().flatMap(f -> f.evidenceIds().stream()).collect(Collectors.toSet());
         List<String> quoted = c.evidence.stream().filter(e -> cited.contains(e.id())).map(e -> line(c, e)).toList();
-        EmbedBuilder card = new EmbedBuilder().setColor(status.tone().rgb).setTitle(plain(c.name) + " · " + status.title())
-                .setDescription(text(c.assessment.summary(), 600))
+        return new EmbedBuilder().setColor(status.color()).setTitle(plain(c.name) + " · " + status.title())
                 .addField(tr("문제가 된 발언", "Reported messages"),
-                        fit(quoted, tr("외 {n}개는 스레드에서 볼 수 있습니다.", "{n} more in the thread.")), false);
-        var action = new MessageEmbed.Field(tr("처벌", "Punishment"), action(c), false);
-        var progress = new MessageEmbed.Field(tr("진행 상황", "Status"), status.detail(), false);
-        String footer = tr("신고: ", "Reported by: ") + reporters(c) + " · #" + c.id.substring(0, 8);
-        // Discord caps an embed at 6000 characters and 25 fields; findings that do not fit are counted instead. Besides
-        // the findings the card holds at most four fields, and 100 characters are kept for the one that counts them.
-        int maxFindings = MessageEmbed.MAX_FIELD_AMOUNT - 4;
-        int reserved = length(action) + length(progress) + footer.length() + 100;
-        List<MessageEmbed.Field> findings = findings(c);
-        int shown = 0;
-        while (shown < findings.size() && shown < maxFindings
-                && card.length() + length(findings.get(shown)) + reserved <= MessageEmbed.EMBED_MAX_LENGTH_BOT) {
-            card.addField(findings.get(shown++));
-        }
-        if (shown < findings.size()) {
-            int left = findings.size() - shown;
-            card.addField(tr("나머지 AI 판단", "More findings"),
-                    tr("외 " + left + "개는 공간이 부족해 생략했습니다.", left + " more left out for space."), false);
-        }
-        return card.addField(action).addField(progress).setFooter(footer).setTimestamp(Instant.ofEpochMilli(c.created))
-                .build();
+                        fit(quoted, tr("외 {n}개는 스레드에서 볼 수 있습니다.", "{n} more in the thread.")), false)
+                .addField(tr("AI 판단", "AI findings"),
+                        fit(findings(c, findings), tr("외 {n}줄은 생략했습니다.", "{n} more lines left out.")), false)
+                .addField(tr("처벌", "Punishment"), status.detail(), false)
+                .setFooter(tr("신고: ", "Reported by: ") + reporters(c) + " · #" + c.id.substring(0, 8))
+                .setTimestamp(Instant.ofEpochMilli(c.created)).build();
     }
 
     public List<ActionRow> controls(ModerationCase c) {
@@ -104,9 +73,7 @@ public final class ReviewMessage {
                 buttons.add(Button.secondary(prefix + "confirm:" + i, clip(punishment(c.actions.get(i)), Button.LABEL_MAX_LENGTH)));
             }
         }
-        // Once part of the case was punished automatically, the buttons only decide what to add.
-        buttons.add(Button.success(prefix + "dismiss",
-                c.automaticAction == null ? tr("문제 없음", "No violation") : tr("추가 처벌 없음", "No further punishment")));
+        buttons.add(Button.success(prefix + "dismiss", tr("문제 없음", "No violation")));
         return ActionRow.partitionOf(buttons);
     }
 
@@ -114,30 +81,27 @@ public final class ReviewMessage {
         return tr(c.name + " 신고", "Report: " + c.name);
     }
 
-    public MessageCreateData chat(ModerationCase c) {
-        byte[] log = chatLog(c).getBytes(StandardCharsets.UTF_8);
-        return new MessageCreateBuilder().setFiles(FileUpload.fromData(log, "chat-" + c.name + ".txt")).build();
-    }
-
-    private String chatLog(ModerationCase c) {
-        StringBuilder b = new StringBuilder(tr("[채팅 원문] ", "[Original chat] ")).append(c.name).append('\n')
-                .append(tr("▶ = 신고 대상의 발언", "▶ = the reported player")).append('\n')
-                .append(tr("※ 신고 시점 전후 일부만 담겨 있습니다. 귓속말은 신고자와 신고 대상이 주고받은 것만 있습니다.",
-                        "* Only part of the chat around the report. Whispers only between the reporter and the player."))
-                .append("\n\n");
+    /** The whole chat as thread messages, split on line ends so each fits Discord's limit. A file would have to be downloaded on mobile. */
+    public List<String> chat(ModerationCase c) {
+        List<String> messages = new ArrayList<>();
+        StringBuilder b = new StringBuilder(tr("**채팅 원문** · ▶ = 신고 대상의 발언\n-# 신고 시점 전후 일부만 담겨 있습니다. 귓속말은 신고자와 신고 대상이 주고받은 것만 있습니다.\n",
+                "**Original chat** · ▶ = the reported player\n-# Only part of the chat around the report. Whispers only between the reporter and the player.\n"));
         for (ChatHistory.Entry e : c.evidence) {
-            b.append(c.target.equals(e.senderId()) ? "▶ " : "  ")
-                    .append(DATE_TIME.format(Instant.ofEpochMilli(e.time()))).append("  ");
-            b.append(switch (e.type()) {
-                case CHAT -> e.sender() + ": " + oneLine(e.message());
-                case WHISPER -> tr("[귓속말] ", "[whisper] ") + e.sender() + " → " + e.recipient() + ": " + oneLine(e.message());
-                case KILL -> tr("[처치] ", "[kill] ") + e.sender() + " → " + e.recipient()
-                        + tr(" · 무기 이름: ", " · weapon name: ") + oneLine(e.message());
-            });
-            notes(c, e).forEach(note -> b.append("  [").append(note).append(']'));
-            b.append('\n');
+            String message = text(oneLine(e.message()), 800);
+            String line = (c.target.equals(e.senderId()) ? "▶ " : "") + "<t:" + e.time() / 1000 + ":T> " + switch (e.type()) {
+                case CHAT -> "**" + plain(e.sender()) + "**: " + message;
+                case WHISPER -> tr("[귓속말] ", "[whisper] ") + "**" + plain(e.sender()) + "** → " + plain(e.recipient()) + ": " + message;
+                case KILL -> tr("[처치] ", "[kill] ") + "**" + plain(e.sender()) + "** → " + plain(e.recipient())
+                        + (message.isEmpty() ? "" : tr(" · 무기 이름: ", " · weapon name: ") + message);
+            } + notes(c, e);
+            if (b.length() + line.length() + 1 > Message.MAX_CONTENT_LENGTH) {
+                messages.add(b.toString());
+                b.setLength(0);
+            }
+            b.append(line).append('\n');
         }
-        return b.toString();
+        messages.add(b.toString());
+        return messages;
     }
 
     /** Findings only cite the reported player, so the sender is left out. */
@@ -146,65 +110,41 @@ public final class ReviewMessage {
         String body = switch (e.type()) {
             case CHAT -> message;
             case WHISPER -> tr("귓속말 → ", "Whisper to ") + plain(e.recipient()) + ": " + message;
-            case KILL -> plain(e.recipient()) + tr(" 처치, 무기 이름: ", " killed, weapon name: ") + message;
+            case KILL -> plain(e.recipient()) + tr(" 처치", " killed")
+                    + (message.isEmpty() ? "" : tr(", 무기 이름: ", ", weapon name: ") + message);
         };
-        List<String> notes = notes(c, e);
-        return "<t:" + e.time() / 1000 + ":t>  " + body + (notes.isEmpty() ? "" : "  *(" + String.join(", ", notes) + ")*");
+        return "<t:" + e.time() / 1000 + ":t>  " + body + notes(c, e);
     }
 
-    private List<String> notes(ModerationCase c, ChatHistory.Entry e) {
+    /** What happened to a message besides being said, ready to follow it on its line. */
+    private String notes(ModerationCase c, ChatHistory.Entry e) {
         List<String> notes = new ArrayList<>();
         if (e.filtered()) notes.add(tr("필터에 막힘", "blocked by filter"));
         if (e.blocked()) notes.add(tr("다른 플러그인이 막음", "blocked by another plugin"));
         if (c.target.equals(e.senderId()) && !c.fresh.contains(e.id())) {
             notes.add(tr("이전 신고에서 처리됨", "handled in an earlier case"));
         }
-        return notes;
+        return notes.isEmpty() ? "" : "  *(" + String.join(", ", notes) + ")*";
     }
 
-    private String action(ModerationCase c) {
-        String automatic = c.automaticAction == null ? "" : plain(punishment(c.automaticAction)) + tr(" (자동)", " (automatic)");
-        String decided;
-        if (c.decision == Decision.DISMISSED) {
-            decided = automatic.isEmpty() ? tr("없음", "None") : "";
-        } else if (!c.pending()) {
-            decided = plain(punishment(c.chosen));
-        } else {
-            decided = (automatic.isEmpty() ? tr("AI 추천: ", "AI recommends: ") : tr("AI 추천 추가 처벌: ", "AI recommends adding: "))
-                    + plain(punishment(c.actions.get(c.recommended))) + " (" + tr("심각도 ", "severity ")
-                    + severity(c.maxSeverity(c.remainingFindings())) + ")";
+    /** One line per finding, and under it the one thing a moderator most needs to check. */
+    private List<String> findings(ModerationCase c, List<Assessment.Finding> findings) {
+        List<String> lines = new ArrayList<>();
+        for (Assessment.Finding f : findings) {
+            // Only violations and possible ones are reviewable.
+            String verdict = f.status() == Assessment.Status.ESTABLISHED ? tr("위반 확실", "Clear violation")
+                    : tr("위반 의심", "Possible violation");
+            lines.add("**" + Policy.name(f.ruleId(), korean) + "** · " + verdict + " — " + text(oneLine(f.explanation()), 200));
+            // A possible violation always comes with a question; a clear one has none.
+            String check = Routing.citesWeaponName(f, c.evidence)
+                    ? tr("무기 이름이 근거입니다. 이 플레이어가 직접 지었는지, 다른 사람에게 보였는지 확인하세요.",
+                            "This relies on a weapon name. Check that this player named it and that others saw it.")
+                    : Routing.lacksPattern(f) ? tr("발언이 하나뿐입니다. 반복된 괴롭힘인지 확인하세요.",
+                            "Only one message is cited. Check that the harassment was repeated.")
+                    : f.questions().isEmpty() ? null : text(oneLine(f.questions().get(0)), 150);
+            if (check != null) lines.add(tr("↳ 확인할 점: ", "↳ To check: ") + check);
         }
-        return automatic.isEmpty() || decided.isEmpty() ? automatic + decided : automatic + "\n" + decided;
-    }
-
-    private List<MessageEmbed.Field> findings(ModerationCase c) {
-        List<MessageEmbed.Field> fields = new ArrayList<>();
-        for (int i : c.reviewableFindings()) {
-            Assessment.Finding f = c.assessment.findings().get(i);
-            String name = tr("AI 판단 ", "AI finding ") + (i + 1) + " · " + Policy.name(f.ruleId(), korean)
-                    + (c.automaticFindings.contains(i) ? tr(" · 자동 처벌", " · automatic") : "");
-            List<String> checks = new ArrayList<>(f.questions());
-            checks.addAll(f.missingContext());
-            if (Routing.citesWeaponName(f, c.evidence)) {
-                checks.add(tr("무기 이름이 근거입니다. 이 플레이어가 직접 지었는지, 다른 사람에게 보였는지 확인하세요.",
-                        "This relies on a weapon name. Check that this player named it and that others saw it."));
-            }
-            if (Routing.lacksPattern(f)) {
-                checks.add(tr("발언이 하나뿐입니다. 반복된 괴롭힘인지 확인하세요.",
-                        "Only one message is cited. Check that the harassment was repeated."));
-            }
-            List<String> readings = new ArrayList<>(f.alternatives());
-            f.exceptions().stream().filter(Assessment.ExceptionCheck::applies).forEach(e -> readings.add(e.explanation()));
-            List<String> lines = new ArrayList<>();
-            // Confidence is shown as the number the automatic-enforcement threshold is compared against.
-            lines.add("**" + verdict(f.status()) + "** · " + tr("심각도 ", "severity ") + severity(f.severity())
-                    + " · " + tr("확신도 ", "confidence ") + f.confidence());
-            lines.add(text(f.explanation(), 250));
-            checks.stream().limit(2).forEach(q -> lines.add(tr("확인할 점: ", "To check: ") + text(q, 150)));
-            readings.stream().limit(1).forEach(r -> lines.add(tr("다른 해석: ", "Other reading: ") + text(r, 150)));
-            fields.add(new MessageEmbed.Field(name, fit(lines, tr("외 {n}줄은 생략했습니다.", "{n} more lines left out.")), false));
-        }
-        return fields;
+        return lines;
     }
 
     /** Joins whole lines within one field value, then says how many were left out. */
@@ -222,10 +162,6 @@ public final class ReviewMessage {
         return out.toString();
     }
 
-    private static int length(MessageEmbed.Field field) {
-        return field.getName().length() + field.getValue().length();
-    }
-
     private String reporters(ModerationCase c) {
         List<String> names = c.reports.stream()
                 .map(r -> r.name() + (r.reason().isBlank() ? "" : "(" + clip(oneLine(r.reason()), 40) + ")"))
@@ -235,79 +171,39 @@ public final class ReviewMessage {
     }
 
     private Status status(ModerationCase c) {
-        Status decision = decision(c);
-        if (c.automaticAction == null) return decision;
-        String rules = c.reason(c.automaticFindings, korean);
-        Status automatic = enforcement(c.automaticEnforcement, tr("확실한 " + rules + " 판단은 자동으로 처리했습니다.",
-                "The clear " + rules + " finding was handled automatically."), c.automaticAction);
-        // The title follows the part that most needs attention: a failure, then the review, then a running action.
-        Status shown = automatic.tone().compareTo(decision.tone()) > 0 ? automatic : decision;
-        return new Status(shown.tone(), shown.title(), automatic.detail() + "\n" + decision.detail());
-    }
-
-    /** With an automatic part, the moderators' decision covers only the rest of the case. */
-    private Status decision(ModerationCase c) {
-        boolean rest = c.automaticAction != null;
         Optional<Audit> decision = c.audit.stream().filter(a -> Set.of("confirm", "dismiss").contains(a.action()))
                 .reduce((a, b) -> b);
         String who = decision.map(a -> a.actor().matches("\\d+") ? "<@" + a.actor() + ">" : plain(a.actor()))
                 .orElse(tr("관리자", "A moderator"));
         String when = decision.map(a -> " (<t:" + a.time() / 1000 + ":R>)").orElse("");
         if (c.decision == Decision.DISMISSED) {
-            return new Status(Tone.GREY, tr("문제 없음", "No violation"), rest
-                    ? tr(who + " 님이 나머지는 위반이 아니라고 판단했습니다" + when + ". 추가 처벌은 없습니다.",
-                            who + " found no further violation" + when + ". No further punishment.")
-                    : tr(who + " 님이 위반이 아니라고 판단했습니다" + when + ". 처벌하지 않습니다.",
+            return new Status(GREY, tr("문제 없음", "No violation"),
+                    tr(who + " 님이 위반이 아니라고 판단했습니다" + when + ". 처벌하지 않습니다.",
                             who + " found no violation" + when + ". No punishment."));
         }
         if (c.decision == Decision.NONE) {
-            return new Status(Tone.ORANGE, tr("검토 대기", "Awaiting review"), rest
-                    ? tr("나머지는 관리자 판단을 기다립니다.", "The rest is waiting for a moderator.")
-                    : tr("관리자 판단을 기다립니다.", "Waiting for a moderator."));
+            return new Status(ORANGE, tr("검토 대기", "Awaiting review"),
+                    tr("AI 추천: ", "AI recommends: ") + plain(punishment(c.actions.get(c.recommended))));
         }
         String decided = c.decision == Decision.AUTOMATIC ? tr("자동 처벌 대상이라 바로 처리했습니다.", "Handled automatically.")
-                : rest ? tr(who + " 님이 나머지도 위반으로 판정했습니다" + when + ".", who + " confirmed the rest" + when + ".")
                 : tr(who + " 님이 위반으로 판정했습니다" + when + ".", who + " confirmed the violation" + when + ".");
-        return enforcement(c.enforcement, decided, rest ? c.chosen : null);
-    }
-
-    /** The punishment is named only when the card reports two. */
-    private Status enforcement(Enforcement state, String decided, Routing.Action named) {
-        String name = named == null ? null : plain(punishment(named));
-        String ko = name == null ? "처벌" : name + " 처벌";
-        String en = name == null ? "The punishment" : name;
-        return switch (state) {
-            case CONFIRMED -> new Status(Tone.GREEN, tr("처벌 완료", "Punishment applied"),
-                    decided + " " + tr(ko + "을 적용했습니다.", en + " was applied."));
-            case FAILED -> new Status(Tone.RED, tr("처벌 실패", "Punishment failed"), decided + " "
-                    + tr(ko + "을 실행하지 못했습니다. 직접 처리하세요.", en + " couldn't be applied. Handle it manually."));
-            case UNKNOWN -> new Status(Tone.RED, tr("결과 불명", "Result unknown"), decided + " " + tr(
-                    ko + "이 적용됐는지 알 수 없습니다. 중복 처벌될 수 있으니 다시 실행하지 말고 게임에서 확인하세요.",
-                    "Couldn't tell if " + (name == null ? "the punishment" : name)
+        String name = plain(punishment(c.chosen));
+        return switch (c.enforcement) {
+            case CONFIRMED -> new Status(GREEN, tr("처벌 완료", "Punishment applied"),
+                    decided + " " + tr(name + " 처벌을 적용했습니다.", name + " was applied."));
+            case FAILED -> new Status(RED, tr("처벌 실패", "Punishment failed"), decided + " "
+                    + tr(name + " 처벌을 실행하지 못했습니다. 직접 처리하세요.", name + " couldn't be applied. Handle it manually."));
+            case UNKNOWN -> new Status(RED, tr("결과 불명", "Result unknown"), decided + " " + tr(
+                    name + " 처벌이 적용됐는지 알 수 없습니다. 중복 처벌될 수 있으니 다시 실행하지 말고 게임에서 확인하세요.",
+                    "Couldn't tell if " + name
                             + " was applied. Check in game instead of running it again, or they may be punished twice."));
-            default -> new Status(Tone.BLUE, tr("처벌 중", "Applying punishment"),
-                    decided + " " + tr(ko + "을 실행하고 있습니다.", en + " is being applied."));
+            default -> new Status(BLUE, tr("처벌 중", "Applying punishment"),
+                    decided + " " + tr(name + " 처벌을 실행하고 있습니다.", name + " is being applied."));
         };
     }
 
     private String punishment(Routing.Action action) {
         return action.labelIn(korean ? "ko" : "en");
-    }
-
-    private String verdict(Assessment.Status status) {
-        return switch (status) {
-            case ESTABLISHED -> tr("위반 확실", "Clear violation");
-            case SUSPECTED -> tr("위반 의심", "Possible violation");
-            case NOT_VIOLATION -> tr("위반 아님", "Not a violation");
-        };
-    }
-
-    // Bands follow the severity scale the AI is instructed to use.
-    private String severity(int severity) {
-        if (severity >= 90) return tr("매우 심각", "extreme");
-        if (severity >= 60) return tr("심각", "serious");
-        if (severity >= 30) return tr("보통", "moderate");
-        return tr("경미", "mild");
     }
 
     /** Escapes every ASCII symbol so Discord shows the text literally: no formatting, links, mentions or timestamps. */
@@ -331,7 +227,8 @@ public final class ReviewMessage {
     }
 
     private static String clean(String text) {
-        return text.replaceAll("[\\p{Cntrl}&&[^\n]]", " ");
+        // Direction overrides (U+202E and the like) would let a message display reversed.
+        return text.replaceAll("[\\p{Cntrl}&&[^\n]]", " ").replaceAll("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]", "");
     }
 
     private static String oneLine(String text) {

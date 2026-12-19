@@ -91,34 +91,21 @@ moderation:
   max-attempts: 3 # AI 심사·Discord 전송의 최대 시도 횟수
   retry-seconds: 30 # 실패 후 다시 시도할 간격(초)
   reason-language: en # 처벌 명령어의 {reason}에 넣을 규칙 이름 언어: en 또는 ko
-  # 가벼운 처벌부터 적으세요.
+  # 처벌 기준입니다. 가벼운 처벌부터 적으세요. 관리자는 Discord에서 이 중 아무 처벌이나 고를 수 있습니다.
+  # AI가 매긴 심각도(0~100)가 min-severity 이상인 처벌 중 가장 무거운 것을 추천합니다.
+  #   10~29 경미: 금지 말투·은어, 욕설          30~59 보통: 필터 우회, 인신공격, 가족 모욕
+  #   60~89 심각: 반복 괴롭힘, 혐오 표현, 성희롱, 고인 조롱          90~100 매우 심각: 극단적인 위협
   # label: 처벌 이름. 언어별로 적으면 관리자 게임 알림은 각자의 언어로, Discord에는 discord.language 언어 이름(없으면 ko 이름)으로 나갑니다.
-  # AI가 판단한 심각도(0~100)가 min-severity 이상인 처벌 중 가장 무거운 것을 추천하고, 관리자는 아무 버튼이나 고를 수 있습니다.
-  # AI는 금지 말투·은어 10~14, 욕설 15~29, 필터 우회 30~49, 인신공격·가족 모욕 30~59,
-  # 반복 괴롭힘·혐오 표현·성희롱·고인 조롱 60~89, 극단적인 위협 90~100을 매깁니다. 상대를 겨냥하거나 반복하면 높게 매깁니다.
-  # 명령어는 콘솔에서 실행하며 {target}(닉네임), {uuid}, {reason}(위반한 규칙 이름)을 쓸 수 있습니다.
-  # 명령어를 비우면 아무것도 실행하지 않고 위반 판정만 남깁니다.
-  # automatic: 자동 처벌(automatic-enforcement)이 이 처벌을 실행해도 되는지 여부
+  # command: 콘솔에서 실행합니다. {target}(닉네임), {uuid}, {reason}(위반한 규칙 이름)을 쓸 수 있고 비우면 위반 판정만 남깁니다.
+  # automatic: 관리자 없이 자동으로 실행해도 되는 처벌인지 여부
   actions:
-    - label: { ko: '경고', en: 'warning', ja: '警告' }
-      command: 'litebans:warn {target} {reason}'
-      min-severity: 0
-      automatic: true
     - label: { ko: '10분 채팅 금지', en: '10-minute mute', ja: '10分チャット禁止' }
       command: 'litebans:tempmute {target} 10m {reason}'
-      min-severity: 10
-      automatic: true
-    - label: { ko: '30분 채팅 금지', en: '30-minute mute', ja: '30分チャット禁止' }
-      command: 'litebans:tempmute {target} 30m {reason}'
-      min-severity: 20
+      min-severity: 0
       automatic: true
     - label: { ko: '1시간 채팅 금지', en: '1-hour mute', ja: '1時間チャット禁止' }
       command: 'litebans:tempmute {target} 1h {reason}'
       min-severity: 30
-      automatic: true
-    - label: { ko: '3시간 채팅 금지', en: '3-hour mute', ja: '3時間チャット禁止' }
-      command: 'litebans:tempmute {target} 3h {reason}'
-      min-severity: 40
       automatic: true
     - label: { ko: '3일 채팅 금지', en: '3-day mute', ja: '3日チャット禁止' }
       command: 'litebans:tempmute {target} 3d {reason}'
@@ -128,21 +115,11 @@ moderation:
       command: 'litebans:tempmute {target} 7d {reason}'
       min-severity: 90
       automatic: false
-  # 규칙별 자동 처벌 설정입니다. automatic-enforcement가 false면 쓰이지 않습니다.
-  # automatic-eligible: 자동 처벌 대상으로 검토할지 여부
-  # confidence: AI 확신도 기준(0~100). 높아도 근거·예외 확인을 통과해야 자동으로 처벌합니다.
-  # R03/R05/R06/R07/R08/R09는 true로 바꿔도 항상 운영자가 검토합니다.
-  rules:
-    R01: { automatic-eligible: true, confidence: 95 } # 욕설
-    R02: { automatic-eligible: true, confidence: 95 } # 필터 우회
-    R03: { automatic-eligible: false, confidence: 95 } # 인신공격
-    R04: { automatic-eligible: true, confidence: 95 } # 가족 모욕
-    R05: { automatic-eligible: false, confidence: 95 } # 혐오 표현
-    R06: { automatic-eligible: false, confidence: 95 } # 성희롱
-    R07: { automatic-eligible: false, confidence: 95 } # 반복 괴롭힘
-    R08: { automatic-eligible: false, confidence: 95 } # 금지어
-    R09: { automatic-eligible: false, confidence: 95 } # 고인 조롱
-    R10: { automatic-eligible: true, confidence: 95 } # 종결어미 ~노
+  # 자동 처벌할 규칙입니다. 신고의 모든 AI 판단이 이 규칙의 확실한 위반일 때만 자동으로 처벌하고, 하나라도 애매하면 관리자가 정합니다.
+  # R01 욕설, R02 필터 우회, R04 가족 모욕, R10 금지 말투(종결어미 ~노)만 자동 처벌됩니다. 다른 규칙은 적어도 항상 관리자가 검토합니다.
+  # 목록으로 적으세요. 아무 규칙도 자동 처벌하지 않으려면 []로 적으세요. 줄을 지우거나 값을 비워 두면 기본값 [R01, R02, R04, R10]이 쓰입니다.
+  automatic-rules: [R01, R02, R04, R10]
+  automatic-confidence: 95 # 자동 처벌에 필요한 AI 확신도(0~100)
 
 # 관리자에게 게임 안에서 알릴 내용입니다. 채팅 원문은 표시하지 않습니다.
 notify-yes: true # 위반 확인

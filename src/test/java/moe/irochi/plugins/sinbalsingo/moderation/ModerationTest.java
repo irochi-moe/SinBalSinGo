@@ -66,7 +66,7 @@ class ModerationTest {
     }
 
     Assessment assessment(ChatHistory.Entry e, String rule, Assessment.Status status, int severity, int confidence) {
-        return new Assessment("Evidence-based assessment", List.of(finding(e, rule, status, severity, confidence)));
+        return new Assessment(List.of(finding(e, rule, status, severity, confidence)));
     }
 
     Assessment.Finding finding(ChatHistory.Entry e, String rule, Assessment.Status status, int severity, int confidence) {
@@ -79,14 +79,14 @@ class ModerationTest {
                 List.of(new Assessment.ExceptionCheck(policy.exceptions(), status == NOT_VIOLATION, "Context checked")));
     }
 
-    /** A profanity finding clear enough to punish at once, beside a personal attack that needs review. */
+    /** A profanity finding clear enough to punish automatically, beside a personal attack that always needs review. */
     Assessment mixed(ChatHistory.Entry e) {
-        return new Assessment("Mixed", List.of(finding(e, "R01", ESTABLISHED, 15, 99), finding(e, "R03", ESTABLISHED, 45, 99)));
+        return new Assessment(List.of(finding(e, "R01", ESTABLISHED, 15, 99), finding(e, "R03", ESTABLISHED, 45, 99)));
     }
 
     Routing.Outcome route(ChatHistory.Entry e, Assessment a) {
         Assessment parsed = Assessment.parse(CaseStore.JSON.toJson(a), List.of(e), target);
-        return Routing.route(parsed, List.of(e), Set.of(e.id()), rules(WARN)).outcome();
+        return Routing.route(parsed, List.of(e), Set.of(e.id()), rules(WARN));
     }
 
     /** A new case assessed for review only and posted to Discord. */
@@ -165,14 +165,14 @@ class ModerationTest {
             var engine = new CaseEngine(store);
             var e = entry("text");
             id = engine.submit(target, "Player", List.of(e), report()).id;
-            var a = new Assessment("Mixed", List.of(finding(e, "R01", ESTABLISHED, 10, 99), finding(e, "R06", SUSPECTED, 45, 60)));
+            var a = new Assessment(List.of(finding(e, "R01", ESTABLISHED, 10, 99), finding(e, "R06", SUSPECTED, 45, 60)));
             engine.assessed(id, a, rules(WARN, MUTE, LONG_MUTE), false);
             var c = sent(store, id);
             assertEquals(List.of(WARN, MUTE, LONG_MUTE), c.actions);
             assertEquals(1, c.recommended, "the most severe finding decides the recommendation");
             assertEquals(MUTE, c.chosen);
-            assertEquals("욕설, 성희롱", c.reason(c.remainingFindings(), true));
-            assertEquals("Profanity, Sexual harassment", c.reason(c.remainingFindings(), false));
+            assertEquals("욕설 및 성희롱", c.reason(true));
+            assertEquals("Profanity and sexual harassment", c.reason(false));
             assertEquals(List.of("Mute 30m (recommended)", "Warn", "Mute 1d", "No violation"),
                     new ReviewMessage(false).controls(c).get(0).getButtons().stream().map(Button::getLabel).toList());
             for (String invalid : List.of("confirm", "confirm:3", "confirm:-1", "confirm:x", "defer")) {
@@ -205,7 +205,7 @@ class ModerationTest {
         for (String invalid : List.of("{\"verdict\":\"YES\"}",
                 valid.replace("\"severity\": 10", "\"severity\": \"10\""),
                 valid.replace("\"confidence\": 99", "\"confidence\": 101"),
-                valid.replace("\"summary\":", "\"command\":\"ban Player\",\"summary\":"),
+                valid.replace("\"findings\":", "\"command\":\"ban Player\",\"findings\":"),
                 valid.replace("PROFANITY", "PROHIBITED_SPEECH_STYLE"),
                 valid.replace("ESTABLISHED", "YES"))) {
             assertThrows(RuntimeException.class, () -> Assessment.parse(invalid, List.of(e), target));
@@ -250,11 +250,10 @@ class ModerationTest {
         var e = entry("test");
         var clear = finding(e, "R01", ESTABLISHED, 10, 99);
         var unclear = finding(e, "R06", SUSPECTED, 90, 55);
-        var result = Routing.route(new Assessment("Distinct", List.of(clear, unclear)), List.of(e), Set.of(e.id()), rules(WARN));
-        assertEquals(List.of(0), result.clear());
-        assertEquals(Routing.Outcome.REVIEW, result.outcome());
+        var result = Routing.route(new Assessment(List.of(clear, unclear)), List.of(e), Set.of(e.id()), rules(WARN));
+        assertEquals(Routing.Outcome.REVIEW, result);
         assertEquals(Routing.Outcome.CLOSE,
-                Routing.route(new Assessment("Old", List.of(clear)), List.of(e), Set.of(), rules(WARN)).outcome());
+                Routing.route(new Assessment(List.of(clear)), List.of(e), Set.of(), rules(WARN)));
     }
 
     @Test void reviewOnlyPersistsAndApprovesExactlyOnceConcurrently() throws Exception {
@@ -332,67 +331,45 @@ class ModerationTest {
         }
     }
 
-    @Test void clearFindingsArePunishedAtOnceAndModeratorsDecideTheRest() throws Exception {
+    @Test void oneUnclearFindingSendsTheWholeCaseToReview() throws Exception {
         try (var store = new CaseStore(temp)) {
             var engine = new CaseEngine(store);
             var e = entry("씨발 너는 인간 쓰레기야");
             var id = engine.submit(target, "Player", List.of(e), report()).id;
             engine.assessed(id, mixed(e), rules(WARN, MUTE, LONG_MUTE), true);
-            var c = store.get(id);
+            var c = sent(store, id);
             assertTrue(c.pending());
             assertFalse(c.automaticCandidate);
-            assertEquals(List.of(0), c.automaticFindings);
-            assertEquals(WARN, c.automaticAction);
-            assertEquals(Enforcement.READY, c.automaticEnforcement);
-            assertEquals(MUTE, c.chosen, "the recommendation follows only what is left to decide");
-            assertEquals("욕설", c.reason(c.automaticFindings, true));
-            assertEquals("인신공격", c.reason(c.remainingFindings(), true));
-            assertNull(engine.claimEnforcement(id), "the rest waits for a moderator");
-            assertEquals(WARN, engine.claimAutomaticPart(id).automaticAction);
-            assertNull(engine.claimAutomaticPart(id), "runs once");
-            engine.automaticPartResult(id, Enforcement.CONFIRMED, "Command dispatched");
-            c = sent(store, id);
-            assertEquals("automatic-part-taken", StaffNotice.ofAutomaticPart(c));
+            assertNull(engine.claimEnforcement(id), "nothing is punished before a moderator decides");
+            assertEquals(MUTE, c.chosen, "the most severe finding decides the recommendation");
+            assertEquals("욕설 및 인신공격", c.reason(true), "one decision covers every finding");
             assertEquals("review-pending", StaffNotice.of(c));
             assertTrue(press(engine, c, "confirm:2"));
             assertEquals(LONG_MUTE, engine.claimEnforcement(id).chosen);
-            assertEquals(Enforcement.CONFIRMED, store.get(id).automaticEnforcement, "the decision does not touch what already ran");
         }
     }
 
-    @Test void theClearPartWaitsWhenAutomationIsOffOrItsPunishmentIsUnsafe() throws Exception {
-        try (var store = new CaseStore(temp)) {
-            var engine = new CaseEngine(store);
-            for (boolean automationOn : List.of(false, true)) {
-                var e = entry("씨발 쓰레기 " + automationOn);
-                var id = engine.submit(target, "Player", List.of(e), report()).id;
-                engine.assessed(id, mixed(e), automationOn ? rules(UNSAFE_BAN) : rules(WARN), automationOn);
-                var c = store.get(id);
-                assertNull(c.automaticAction, "automation " + automationOn);
-                assertEquals(Enforcement.NONE, c.automaticEnforcement);
-                assertNull(engine.claimAutomaticPart(id));
-            }
-        }
+    @Test void onlyRulesListedAsAutomaticSkipReview() {
+        var e = entry("씨발");
+        var a = assessment(e, "R01", ESTABLISHED, 15, 99);
+        assertEquals(Routing.Outcome.AUTOMATIC_CANDIDATE,
+                Routing.route(a, List.of(e), Set.of(e.id()), new Routing.Config(Set.of("R01"), 95, List.of(WARN))));
+        assertEquals(Routing.Outcome.REVIEW,
+                Routing.route(a, List.of(e), Set.of(e.id()), new Routing.Config(Set.of("R10"), 95, List.of(WARN))));
+        assertEquals(Routing.Outcome.REVIEW,
+                Routing.route(a, List.of(e), Set.of(e.id()), new Routing.Config(Set.of("R01"), 100, List.of(WARN))));
     }
 
-    @Test void anInterruptedAutomaticPartIsNeverRun() throws Exception {
-        String interrupted;
-        try (var store = new CaseStore(temp)) {
-            var engine = new CaseEngine(store);
-            var e = entry("씨발 쓰레기");
-            interrupted = engine.submit(target, "Player", List.of(e), report()).id;
-            engine.assessed(interrupted, mixed(e), rules(WARN), true);
-            engine.claimAutomaticPart(interrupted);
-            store.update(interrupted, x -> x.deliveryAttempts = 3);
-            assertEquals(0, store.deleteOlderThan(System.currentTimeMillis() + 1, id -> false),
-                    "cases with an automatic part to finish are kept");
-        }
-        try (var store = new CaseStore(temp)) {
-            assertEquals(Enforcement.UNKNOWN, store.get(interrupted).automaticEnforcement);
-            assertEquals(0, store.get(interrupted).deliveryAttempts, "the card must show the result is unknown");
-            assertNull(new CaseEngine(store).claimAutomaticPart(interrupted));
-            assertTrue(store.get(interrupted).pending(), "the moderators' part is unaffected");
-        }
+    @Test void reasonNamesEachRuleOnceAsAShortPhrase() {
+        var e = entry("text");
+        var c = new ModerationCase();
+        c.fresh = Set.of(e.id());
+        c.assessment = new Assessment(List.of(finding(e, "R01", ESTABLISHED, 15, 99)));
+        assertEquals("욕설", c.reason(true));
+        c.assessment = new Assessment(List.of(finding(e, "R01", ESTABLISHED, 15, 99), finding(e, "R01", SUSPECTED, 15, 60),
+                finding(e, "R03", ESTABLISHED, 45, 99), finding(e, "R06", SUSPECTED, 70, 60), finding(e, "R10", NOT_VIOLATION, 0, 0)));
+        assertEquals("욕설, 인신공격 및 성희롱", c.reason(true));
+        assertEquals("Profanity, personal attack and sexual harassment", c.reason(false));
     }
 
     @Test void recommendationIsTheHeaviestActionTheSeverityReaches() {
@@ -467,8 +444,8 @@ class ModerationTest {
     @Test void strictJsonRejectsDuplicateKeysCommentsAndTrailingData() {
         var e = entry("text");
         String valid = CaseStore.JSON.toJson(assessment(e, "R01", ESTABLISHED, 10, 99));
-        for (String bad : List.of(valid.replace("\"summary\":", "\"summary\":\"duplicate\",\"summary\":"),
-                "/* comment */" + valid, valid + " {}", valid.replace("\"summary\"", "summary"))) {
+        for (String bad : List.of(valid.replace("\"findings\":", "\"findings\":[],\"findings\":"),
+                "/* comment */" + valid, valid + " {}", valid.replace("\"findings\"", "findings"))) {
             assertThrows(RuntimeException.class, () -> Assessment.parse(bad, List.of(e), target));
         }
     }
@@ -482,9 +459,9 @@ class ModerationTest {
         var pattern = new Assessment.Finding(base.ruleId(), base.category(), base.status(), base.severity(), base.confidence(),
                 List.of(first.id(), second.id(), third.id()), List.of(), List.of(), List.of(), base.explanation(),
                 base.checkExplanation(), true, base.exceptions());
-        var a = Assessment.parse(CaseStore.JSON.toJson(new Assessment("Pattern", List.of(pattern))), evidence, target);
+        var a = Assessment.parse(CaseStore.JSON.toJson(new Assessment(List.of(pattern))), evidence, target);
         assertEquals(Routing.Outcome.REVIEW,
-                Routing.route(a, evidence, Set.of(first.id(), second.id(), third.id()), rules(WARN)).outcome());
+                Routing.route(a, evidence, Set.of(first.id(), second.id(), third.id()), rules(WARN)));
         var single = entry("ㅋㅋ 못 맞추냐");
         assertEquals(Routing.Outcome.CLOSE, route(single, assessment(single, "R07", NOT_VIOLATION, 0, 0)));
     }
@@ -510,7 +487,6 @@ class ModerationTest {
                     c.reviewState = ReviewState.PENDING;
                 }),
                 new Expect("dismissed", "notify-no", () -> c.decision = Decision.DISMISSED),
-                new Expect("rest-dismissed", "notify-no", () -> c.automaticAction = WARN),
                 new Expect("action-running", "notify-yes", () -> {
                     c.decision = Decision.CONFIRMED;
                     c.enforcement = Enforcement.READY;
@@ -535,10 +511,6 @@ class ModerationTest {
             assertEquals(e.notifySwitch(), StaffNotice.notifySwitch(e.notice()));
             langs.forEach(lang -> assertTrue(lang.contains("\n    " + e.notice() + ": '"), e.notice()));
         }
-        c.automaticEnforcement = Enforcement.CONFIRMED;
-        assertEquals("automatic-part-taken", StaffNotice.ofAutomaticPart(c));
-        assertEquals("notify-yes", StaffNotice.notifySwitch("automatic-part-taken"));
-        langs.forEach(lang -> assertTrue(lang.contains("\n    automatic-part-taken: '")));
         assertEquals("notify-error", StaffNotice.notifySwitch("delivery-failed"));
         langs.forEach(lang -> assertTrue(lang.contains("\n    delivery-failed: '")));
     }
@@ -626,14 +598,6 @@ class ModerationTest {
             store.update(c.id, x -> x.deliveryAttempts = 3);
             engine.dispatchResult(c.id, Enforcement.CONFIRMED, "Command dispatched");
             assertEquals(0, store.get(c.id).deliveryAttempts, "the result must reach the card");
-
-            var e = entry("씨발 너는 인간 쓰레기야");
-            var id = engine.submit(target, "Player", List.of(e), report()).id;
-            engine.assessed(id, mixed(e), rules(WARN, MUTE, LONG_MUTE), true);
-            engine.claimAutomaticPart(id);
-            store.update(id, x -> x.deliveryAttempts = 3);
-            engine.automaticPartResult(id, Enforcement.CONFIRMED, "Command dispatched");
-            assertEquals(0, store.get(id).deliveryAttempts, "the automatic result must reach the card");
         }
     }
 

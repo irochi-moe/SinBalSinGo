@@ -42,7 +42,7 @@ public final class Policy {
             case "R07" -> korean ? "반복 괴롭힘" : "Repeated harassment";
             case "R08" -> korean ? "금지어" : "Banned word";
             case "R09" -> korean ? "고인 조롱" : "Mocking the deceased";
-            case "R10" -> korean ? "종결어미 ~노" : "~노 sentence ending";
+            case "R10" -> korean ? "금지 말투" : "Prohibited speech style";
             default -> id;
         };
     }

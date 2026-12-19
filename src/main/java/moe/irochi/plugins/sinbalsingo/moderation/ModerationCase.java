@@ -5,10 +5,9 @@ import moe.irochi.plugins.sinbalsingo.ChatHistory;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 public class ModerationCase {
 
@@ -44,12 +43,6 @@ public class ModerationCase {
     public int recommended;
     public Routing.Action chosen;
     public boolean automaticCandidate;
-    // A case that needs review may still hold clear findings. Those are punished at once with automaticAction, apart
-    // from the moderators' decision, which then covers only the remaining findings.
-    public List<Integer> automaticFindings = List.of();
-    public Routing.Action automaticAction;
-    public Enforcement automaticEnforcement = Enforcement.NONE;
-    public String automaticOutcome = "";
     public String discordGuild = "";
     public String discordChannel = "";
     public String discordMessage = "";
@@ -67,23 +60,21 @@ public class ModerationCase {
         return decision == Decision.NONE;
     }
 
-    /** Indices of the findings moderators see: violations, or possible ones, that cite this case's new evidence. */
-    public List<Integer> reviewableFindings() {
-        return IntStream.range(0, assessment.findings().size())
-                .filter(i -> Routing.reviewable(assessment.findings().get(i), fresh)).boxed().toList();
+    /** The findings moderators see: violations, or possible ones, that cite this case's new evidence. */
+    public List<Assessment.Finding> reviewableFindings() {
+        return assessment.findings().stream().filter(f -> Routing.reviewable(f, fresh)).toList();
     }
 
-    public List<Integer> remainingFindings() {
-        return reviewableFindings().stream().filter(i -> !automaticFindings.contains(i)).toList();
+    public int maxSeverity() {
+        return reviewableFindings().stream().mapToInt(Assessment.Finding::severity).max().orElse(0);
     }
 
-    public int maxSeverity(List<Integer> findings) {
-        return findings.stream().mapToInt(i -> assessment.findings().get(i).severity()).max().orElse(0);
-    }
-
-    /** Only our own rule names, never player input, reach a command. */
-    public String reason(List<Integer> findings, boolean korean) {
-        return findings.stream().map(i -> Policy.name(assessment.findings().get(i).ruleId(), korean)).distinct()
-                .collect(Collectors.joining(", "));
+    /** Only our own rule names, never player or AI text, reach a command: "욕설, 인신공격 및 성희롱". */
+    public String reason(boolean korean) {
+        List<String> names = reviewableFindings().stream().map(f -> Policy.name(f.ruleId(), korean)).distinct().toList();
+        if (names.size() < 2) return String.join("", names);
+        String phrase = String.join(", ", names.subList(0, names.size() - 1)) + (korean ? " 및 " : " and ")
+                + names.get(names.size() - 1);
+        return korean ? phrase : phrase.charAt(0) + phrase.substring(1).toLowerCase(Locale.ROOT);
     }
 }

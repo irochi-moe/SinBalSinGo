@@ -8,15 +8,16 @@ import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.AssessmentState;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Enforcement;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Report;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.ReviewState;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -28,6 +29,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
+import java.util.stream.Collectors;
 
 public final class ModerationService implements AutoCloseable {
 
@@ -61,7 +63,25 @@ public final class ModerationService implements AutoCloseable {
         maxAttempts = Math.max(1, cfg.getInt("moderation.max-attempts"));
         retrySeconds = Math.max(5, cfg.getInt("moderation.retry-seconds"));
         deleteAfterDays = Math.max(1, cfg.getInt("moderation.delete-after-days"));
-        config = new Routing.Config(ruleConfigs(cfg), actions(cfg));
+        // Falling back to the bundled defaults here would turn automatic punishment back on for rules the owner had switched off.
+        if (cfg.contains("moderation.rules", true)) {
+            throw new IllegalArgumentException("moderation.rules는 더 쓰지 않습니다. 자동 처벌할 규칙을 "
+                    + "moderation.automatic-rules에, 확신도를 moderation.automatic-confidence에 옮기고 moderation.rules를 지우세요.");
+        }
+        int confidence = cfg.getInt("moderation.automatic-confidence");
+        if (!cfg.isInt("moderation.automatic-confidence") || confidence < 0 || confidence > 100) {
+            throw new IllegalArgumentException("moderation.automatic-confidence는 0~100인 정수여야 합니다.");
+        }
+        // getStringList answers anything but a list with the bundled default, which would switch all four rules on.
+        if (!cfg.isList("moderation.automatic-rules")) {
+            throw new IllegalArgumentException("moderation.automatic-rules는 [R01, R10] 같은 목록이어야 합니다. 비우려면 []로 적으세요.");
+        }
+        Set<String> automaticRules = cfg.getStringList("moderation.automatic-rules").stream()
+                .map(id -> id.trim().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());
+        if (!Policy.rules().stream().map(Policy.Rule::id).toList().containsAll(automaticRules)) {
+            throw new IllegalArgumentException("moderation.automatic-rules에 없는 규칙이 있습니다: " + automaticRules);
+        }
+        config = new Routing.Config(automaticRules, confidence, actions(cfg));
         koreanReason = "ko".equals(cfg.getString("moderation.reason-language"));
 
         store = new CaseStore(storage);
@@ -69,17 +89,6 @@ public final class ModerationService implements AutoCloseable {
         bot = new DiscordReviewBot(plugin, this);
         worker.scheduleWithFixedDelay(() -> safe(this::tick), 2, 5, TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(() -> safe(this::deleteExpired), 0, 1, TimeUnit.HOURS);
-    }
-
-    private static Map<String, Routing.RuleConfig> ruleConfigs(ConfigurationSection cfg) {
-        Map<String, Routing.RuleConfig> rules = new HashMap<>();
-        for (Policy.Rule rule : Policy.rules()) {
-            String base = "moderation.rules." + rule.id();
-            int confidence = cfg.getInt(base + ".confidence");
-            if (confidence < 0 || confidence > 100) throw new IllegalArgumentException(base + ".confidence는 0~100이어야 합니다.");
-            rules.put(rule.id(), new Routing.RuleConfig(cfg.getBoolean(base + ".automatic-eligible"), confidence));
-        }
-        return Map.copyOf(rules);
     }
 
     /** An entry that looks wrong stops the plugin from starting. */
@@ -92,7 +101,8 @@ public final class ModerationService implements AutoCloseable {
                     ? labels.getOrDefault("ko", labels.values().stream().findFirst().orElse(""))
                     : Objects.toString(item.get("label"), "").trim();
             String command = Objects.toString(item.get("command"), "").trim();
-            int minSeverity = item.get("min-severity") instanceof Number n ? n.intValue() : 0;
+            // Anything but a whole number is -1, which the check below rejects.
+            int minSeverity = item.get("min-severity") instanceof Integer n ? n : -1;
             int lighter = actions.isEmpty() ? 0 : actions.get(actions.size() - 1).minSeverity();
             boolean validLabel = !label.isEmpty() && label.length() <= 80
                     && labels.values().stream().allMatch(name -> !name.isEmpty() && name.length() <= 80);
@@ -108,6 +118,8 @@ public final class ModerationService implements AutoCloseable {
         if (actions.isEmpty() || actions.get(0).minSeverity() != 0) {
             throw new IllegalArgumentException("moderation.actions의 첫 처벌은 min-severity가 0이어야 합니다.");
         }
+        // Discord holds 25 buttons on a message, and one is "no violation".
+        if (actions.size() > 24) throw new IllegalArgumentException("moderation.actions의 처벌은 24개까지 적을 수 있습니다.");
         return List.copyOf(actions);
     }
 
@@ -147,14 +159,13 @@ public final class ModerationService implements AutoCloseable {
     private void tick() {
         long now = System.currentTimeMillis();
         for (ModerationCase c : store.all()) {
-            if (c.automaticEnforcement == Enforcement.READY) enforce(c.id, true);
-            if (c.enforcement == Enforcement.READY) enforce(c.id, false);
+            if (c.enforcement == Enforcement.READY) enforce(c.id);
             if (c.pending() && c.assessmentState != AssessmentState.COMPLETE && c.assessmentAttempts < maxAttempts
                     && now >= c.retryAfter && assessing.add(c.id)) {
                 assess(c);
             }
             if (c.assessmentState == AssessmentState.COMPLETE && c.chosen != null
-                    && (c.discordMessage.isEmpty() || c.discordDirty || (c.pending() && !c.discordThreadPosted))
+                    && (c.discordMessage.isEmpty() || c.discordDirty || !c.discordThreadPosted)
                     && c.deliveryAttempts < maxAttempts && now >= c.retryAfter && delivering.add(c.id)) {
                 deliver(c.id);
             }
@@ -180,7 +191,7 @@ public final class ModerationService implements AutoCloseable {
                 x.retryAfter = retryAt();
                 if (x.pending() && x.discordMessage.isEmpty()) x.reviewState = ReviewState.DELIVERY_FAILED;
             });
-            notifyStaff(failed, "delivery-failed", failed.chosen);
+            notifyStaff(failed, "delivery-failed");
         }));
     }
 
@@ -226,39 +237,34 @@ public final class ModerationService implements AutoCloseable {
         return System.currentTimeMillis() + retrySeconds * 1000L;
     }
 
-    /** Runs the decided action, or with {@code automaticPart} the one applied at once to the clear part of a case. */
-    private void enforce(String id, boolean automaticPart) {
-        ModerationCase c = automaticPart ? engine.claimAutomaticPart(id) : engine.claimEnforcement(id);
+    private void enforce(String id) {
+        ModerationCase c = engine.claimEnforcement(id);
         if (c == null) return;
-        Routing.Action action = automaticPart ? c.automaticAction : c.chosen;
-        String reason = c.reason(automaticPart ? c.automaticFindings : c.remainingFindings(), koreanReason);
+        String reason = c.reason(koreanReason);
         plugin.getServer().getGlobalRegionScheduler().run(plugin, task -> {
-            Dispatch outcome = dispatch(c, action, reason);
+            Dispatch outcome = dispatch(c, reason);
             execute(() -> {
-                if (automaticPart) engine.automaticPartResult(id, outcome.result(), outcome.detail());
-                else engine.dispatchResult(id, outcome.result(), outcome.detail());
+                engine.dispatchResult(id, outcome.result(), outcome.detail());
                 ModerationCase resolved = store.get(id);
-                // Reporters hear once, when the first part of the case is applied.
-                Enforcement other = automaticPart ? resolved.enforcement : resolved.automaticEnforcement;
-                if (outcome.result() == Enforcement.CONFIRMED && other != Enforcement.CONFIRMED) {
+                if (outcome.result() == Enforcement.CONFIRMED) {
                     resolved.reports.stream().map(Report::reporter).distinct()
                             .forEach(reporter -> feedback(reporter, "action-taken"));
                 }
-                if (automaticPart) notifyStaff(resolved, StaffNotice.ofAutomaticPart(resolved), resolved.automaticAction);
-                else notifyStaff(resolved);
+                notifyStaff(resolved);
             });
         });
     }
 
     /** The punished player hears only from the punishment plugin. */
-    private Dispatch dispatch(ModerationCase c, Routing.Action action, String reason) {
-        if (action.command().isBlank()) return new Dispatch(Enforcement.CONFIRMED, "No command configured");
+    private Dispatch dispatch(ModerationCase c, String reason) {
+        if (c.chosen.command().isBlank()) return new Dispatch(Enforcement.CONFIRMED, "No command configured");
         try {
             String name = plugin.getServer().getOfflinePlayer(c.target).getName();
-            if (name == null || !name.matches("[A-Za-z0-9_]{1,16}") || !name.equals(c.name)) {
+            // Floodgate puts a "." before Bedrock names.
+            if (name == null || !name.matches("\\.?[A-Za-z0-9_]{1,16}") || !name.equals(c.name)) {
                 return new Dispatch(Enforcement.FAILED, "Identity validation failed; not dispatched");
             }
-            String command = action.command().replace("{uuid}", c.target.toString()).replace("{target}", name)
+            String command = c.chosen.command().replace("{uuid}", c.target.toString()).replace("{target}", name)
                     .replace("{reason}", reason);
             if (!plugin.getServer().dispatchCommand(plugin.getServer().getConsoleSender(), command)) {
                 return new Dispatch(Enforcement.FAILED, "Command dispatcher returned false");
@@ -279,10 +285,10 @@ public final class ModerationService implements AutoCloseable {
     }
 
     public void notifyStaff(ModerationCase c) {
-        notifyStaff(c, StaffNotice.of(c), c.chosen);
+        notifyStaff(c, StaffNotice.of(c));
     }
 
-    private void notifyStaff(ModerationCase c, String notice, Routing.Action action) {
+    private void notifyStaff(ModerationCase c, String notice) {
         if (!plugin.isEnabled()) return;
         plugin.getServer().getGlobalRegionScheduler().run(plugin, task -> {
             // Read on each notice so /sinbalsingo reload applies.
@@ -291,8 +297,8 @@ public final class ModerationService implements AutoCloseable {
                 staff.getScheduler().run(plugin, t -> {
                     if (staff.hasPermission("irochi.sinbalsingo.notify")) {
                         LanguageManager lang = plugin.getLanguageManager();
-                        String name = action == null ? "" : action.labelIn(lang.languageOf(staff), lang.fallbackLanguage());
-                        Map<String, String> placeholders = Map.of("target", c.name, "action", name, "case", c.id);
+                        String name = c.chosen == null ? "" : c.chosen.labelIn(lang.languageOf(staff), lang.fallbackLanguage());
+                        Map<String, String> placeholders = Map.of("target", MiniMessage.miniMessage().escapeTags(c.name), "action", name, "case", c.id);
                         staff.sendMessage(lang.get(staff, "moderation.notify." + notice, placeholders));
                     }
                 }, null);

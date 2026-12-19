@@ -2,7 +2,6 @@ package moe.irochi.plugins.sinbalsingo.moderation;
 
 import moe.irochi.plugins.sinbalsingo.ChatHistory;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,8 +12,6 @@ import java.util.Set;
 public final class Routing {
 
     public enum Outcome { CLOSE, AUTOMATIC_CANDIDATE, REVIEW }
-
-    public record RuleConfig(boolean automatic, int confidence) {}
 
     /** A punishment moderators can choose; the AI recommends it from {@code minSeverity} upwards. */
     public record Action(String label, String command, int minSeverity, boolean automaticSafe, Map<String, String> labels) {
@@ -48,23 +45,14 @@ public final class Routing {
         return labels;
     }
 
-    /** The punishments are lightest first. */
-    public record Config(Map<String, RuleConfig> rules, List<Action> actions) {}
+    /** Rules a clear finding may be punished for without a moderator, the confidence that takes, and the punishments, lightest first. */
+    public record Config(Set<String> automaticRules, int confidence, List<Action> actions) {}
 
-    /** {@code clear} holds the indices of the reviewable findings that need no moderator. */
-    public record Result(Outcome outcome, List<Integer> clear) {}
-
-    public static Result route(Assessment assessment, List<ChatHistory.Entry> evidence, Set<String> fresh, Config config) {
-        List<Integer> clear = new ArrayList<>();
-        boolean review = false;
-        for (int i = 0; i < assessment.findings().size(); i++) {
-            Assessment.Finding f = assessment.findings().get(i);
-            if (!reviewable(f, fresh)) continue;
-            if (isClear(f, evidence, config)) clear.add(i);
-            else review = true;
-        }
-        Outcome outcome = review ? Outcome.REVIEW : clear.isEmpty() ? Outcome.CLOSE : Outcome.AUTOMATIC_CANDIDATE;
-        return new Result(outcome, List.copyOf(clear));
+    /** AUTOMATIC_CANDIDATE only when every reviewable finding is clear: one unclear finding sends the whole case to review. */
+    public static Outcome route(Assessment assessment, List<ChatHistory.Entry> evidence, Set<String> fresh, Config config) {
+        List<Assessment.Finding> reviewable = assessment.findings().stream().filter(f -> reviewable(f, fresh)).toList();
+        if (reviewable.isEmpty()) return Outcome.CLOSE;
+        return reviewable.stream().allMatch(f -> isClear(f, evidence, config)) ? Outcome.AUTOMATIC_CANDIDATE : Outcome.REVIEW;
     }
 
     /** A violation, or a possible one, that cites evidence no earlier case owns. */
@@ -77,9 +65,9 @@ public final class Routing {
      * finding with open questions, alternatives, missing context, an applicable exception or an unmet rule check.
      */
     private static boolean isClear(Assessment.Finding f, List<ChatHistory.Entry> evidence, Config config) {
-        RuleConfig rule = config.rules().get(f.ruleId());
-        return f.status() == Assessment.Status.ESTABLISHED && Policy.rule(f.ruleId()).autoEligible() && rule.automatic()
-                && f.confidence() >= rule.confidence() && !lacksPattern(f) && !citesWeaponName(f, evidence);
+        return f.status() == Assessment.Status.ESTABLISHED && Policy.rule(f.ruleId()).autoEligible()
+                && config.automaticRules().contains(f.ruleId()) && f.confidence() >= config.confidence()
+                && !lacksPattern(f) && !citesWeaponName(f, evidence);
     }
 
     /** A rule that needs a pattern, such as persistent harassment, is not shown by a single message. */

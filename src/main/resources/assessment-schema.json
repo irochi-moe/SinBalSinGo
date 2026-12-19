@@ -1,9 +1,6 @@
 {
   "type": "object",
   "properties": {
-    "summary": {
-      "type": "string"
-    },
     "findings": {
       "type": "array",
       "items": {
@@ -134,7 +131,6 @@
     }
   },
   "required": [
-    "summary",
     "findings"
   ],
   "additionalProperties": false

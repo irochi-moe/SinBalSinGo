@@ -20,7 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-public record Assessment(String summary, List<Finding> findings) {
+public record Assessment(List<Finding> findings) {
 
     public enum Status { ESTABLISHED, SUSPECTED, NOT_VIOLATION }
 
@@ -36,7 +36,7 @@ public record Assessment(String summary, List<Finding> findings) {
         JsonElement tree = strictJson(text);
         validate(tree, Policy.schema());
         Assessment a = new Gson().fromJson(tree, Assessment.class);
-        if (a.summary.isBlank() || a.findings.size() > 30) throw new IllegalArgumentException("summary/findings");
+        if (a.findings.size() > 30) throw new IllegalArgumentException("findings");
 
         Map<String, ChatHistory.Entry> index = new HashMap<>();
         evidence.forEach(e -> index.put(e.id(), e));

@@ -51,31 +51,22 @@ public final class CaseEngine {
     }
 
     public synchronized void assessed(String id, Assessment assessment, Routing.Config config, boolean automatic) {
-        ModerationCase current = store.get(id);
-        Routing.Result route = Routing.route(assessment, current.evidence, current.fresh, config);
         store.update(id, c -> {
+            Routing.Outcome route = Routing.route(assessment, c.evidence, c.fresh, config);
             c.assessment = assessment;
             c.assessmentState = AssessmentState.COMPLETE;
             c.policyVersion = Policy.VERSION;
             c.failure = "";
-            if (route.outcome() == Routing.Outcome.CLOSE) {
+            if (route == Routing.Outcome.CLOSE) {
                 c.decision = Decision.DISMISSED;
                 c.reviewState = ReviewState.RESOLVED;
                 audit(c, "policy", "CLOSE_ALLOWED_OR_CONTEXT_ONLY");
                 return;
             }
-            // Findings that need review do not hold back the clear ones: those are punished now, moderators decide the rest.
-            if (automatic && route.outcome() == Routing.Outcome.REVIEW && !route.clear().isEmpty()) {
-                Routing.Action part = config.actions().get(Routing.recommend(config.actions(), c.maxSeverity(route.clear())));
-                if (part.automaticSafe()) {
-                    c.automaticFindings = route.clear();
-                    c.automaticAction = part;
-                    c.automaticEnforcement = Enforcement.READY;
-                    audit(c, "policy", "AUTOMATIC_PART");
-                }
-            }
-            offer(c, config.actions());
-            c.automaticCandidate = route.outcome() == Routing.Outcome.AUTOMATIC_CANDIDATE && c.chosen.automaticSafe();
+            c.actions = config.actions();
+            c.recommended = Routing.recommend(c.actions, c.maxSeverity());
+            c.chosen = c.actions.get(c.recommended);
+            c.automaticCandidate = route == Routing.Outcome.AUTOMATIC_CANDIDATE && c.chosen.automaticSafe();
             c.reviewState = ReviewState.PENDING;
             if (automatic && c.automaticCandidate) {
                 c.decision = Decision.AUTOMATIC;
@@ -116,12 +107,6 @@ public final class CaseEngine {
         }
     }
 
-    private static void offer(ModerationCase c, List<Routing.Action> actions) {
-        c.actions = actions;
-        c.recommended = Routing.recommend(actions, c.maxSeverity(c.remainingFindings()));
-        c.chosen = actions.get(c.recommended);
-    }
-
     private static void audit(ModerationCase c, String actor, String action) {
         c.audit.add(new Audit(actor, action, System.currentTimeMillis()));
     }
@@ -140,25 +125,6 @@ public final class CaseEngine {
         store.update(id, x -> {
             x.enforcement = result;
             x.executionOutcome = detail;
-            x.discordDirty = true;
-            x.deliveryAttempts = 0;
-        });
-    }
-
-    /** The automatic part runs once, whatever the moderators decide about the rest. */
-    public synchronized ModerationCase claimAutomaticPart(String id) {
-        ModerationCase c = store.get(id);
-        if (c.automaticEnforcement != Enforcement.READY) return null;
-        return store.update(id, x -> {
-            x.automaticEnforcement = Enforcement.DISPATCHING;
-            x.discordDirty = true;
-        });
-    }
-
-    public synchronized void automaticPartResult(String id, Enforcement result, String detail) {
-        store.update(id, x -> {
-            x.automaticEnforcement = result;
-            x.automaticOutcome = detail;
             x.discordDirty = true;
             x.deliveryAttempts = 0;
         });

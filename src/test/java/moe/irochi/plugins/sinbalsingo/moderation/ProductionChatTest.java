@@ -53,7 +53,7 @@ class ProductionChatTest {
         Assessment labeled() {
             boolean suspected = status == SUSPECTED;
             boolean allowed = status == NOT_VIOLATION;
-            return new Assessment(rationale, List.of(new Assessment.Finding(rule, Policy.rule(rule).category(), status,
+            return new Assessment(List.of(new Assessment.Finding(rule, Policy.rule(rule).category(), status,
                     severity, allowed ? 0 : suspected ? 60 : 99, fresh().stream().sorted().toList(),
                     suspected ? List.of("허용되는 설명·인용 또는 금지 표현의 직접 사용") : List.of(), List.of(),
                     suspected ? List.of("금지 표현의 직접 사용인지 허용되는 설명·인용인지 확인할 맥락이 있는가?") : List.of(),
@@ -95,7 +95,7 @@ class ProductionChatTest {
     @TestFactory Stream<DynamicTest> annotatedCasesRouteAndPersistSafely() throws Exception {
         return loadFixtures().stream().map(f -> DynamicTest.dynamicTest(f.id(), () -> {
             var a = Assessment.parse(CaseStore.JSON.toJson(f.labeled()), f.evidence(), TARGET);
-            assertEquals(f.expectedRoute(), Routing.route(a, f.evidence(), f.fresh(), rules(WARNING)).outcome());
+            assertEquals(f.expectedRoute(), Routing.route(a, f.evidence(), f.fresh(), rules(WARNING)));
             try (var store = new CaseStore(temp.resolve(f.id()))) {
                 var engine = new CaseEngine(store);
                 var id = engine.submit(TARGET, "PlayerA", f.evidence(), new Report(uuid("Reporter"), "Reporter", "신고", 1)).id;

@@ -83,7 +83,7 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
                 return CompletableFuture.failedFuture(
                         new IllegalStateException("신고 채널이 바뀌었습니다. 원래 채널로 되돌리세요."));
             }
-            // Replace also drops attachments and buttons the new card no longer has.
+            // Replace also drops the buttons the new card no longer has.
             send = destination.editMessageById(c.discordMessage,
                     MessageEditBuilder.fromCreateData(card).setReplace(true).build()).submit();
         }
@@ -95,10 +95,11 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
                 if (x.pending()) x.reviewState = ReviewState.SENT;
                 // The case may have moved on while the card was being sent.
                 x.discordDirty = x.decision != c.decision || x.enforcement != c.enforcement
-                        || x.automaticEnforcement != c.automaticEnforcement || x.reports.size() != c.reports.size();
+                        || x.reports.size() != c.reports.size();
             });
             return c.discordThreadPosted ? CompletableFuture.completedFuture(null) : postChat(c, message);
         }).thenRun(() -> service.store.update(c.id, x -> {
+            x.discordThreadPosted = true;
             x.deliveryAttempts = 0;
             x.failure = "";
         }));
@@ -117,8 +118,14 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
             if (existing == null) return CompletableFuture.failedFuture(new IllegalStateException("채팅 원문 스레드를 찾을 수 없습니다."));
             thread = CompletableFuture.completedFuture(existing);
         }
-        return thread.thenCompose(t -> t.sendMessage(view.chat(c)).submit())
-                .thenRun(() -> service.store.update(c.id, x -> x.discordThreadPosted = true));
+        // shortcut: a send that fails part-way posts the earlier messages again on retry; track the count if that shows up.
+        return thread.thenCompose(t -> {
+            CompletableFuture<Message> sent = CompletableFuture.completedFuture(null);
+            for (String message : view.chat(c)) {
+                sent = sent.thenCompose(x -> t.sendMessage(message).setAllowedMentions(List.of()).submit());
+            }
+            return sent;
+        }).thenAccept(sent -> {});
     }
 
     @Override

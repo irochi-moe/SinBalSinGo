@@ -30,7 +30,6 @@ import java.util.function.Predicate;
 public final class CaseStore implements AutoCloseable {
 
     public static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
-    private static final String INTERRUPTED = "Restart during dispatch; verify externally. Never replay automatically.";
 
     private final Path directory;
     private final FileChannel lockChannel;
@@ -74,13 +73,7 @@ public final class CaseStore implements AutoCloseable {
         if (c.assessmentState == AssessmentState.RUNNING) c.assessmentState = AssessmentState.PENDING;
         if (c.enforcement == Enforcement.DISPATCHING) {
             c.enforcement = Enforcement.UNKNOWN;
-            c.executionOutcome = INTERRUPTED;
-            c.discordDirty = true;
-            c.deliveryAttempts = 0;
-        }
-        if (c.automaticEnforcement == Enforcement.DISPATCHING) {
-            c.automaticEnforcement = Enforcement.UNKNOWN;
-            c.automaticOutcome = INTERRUPTED;
+            c.executionOutcome = "Restart during dispatch; verify externally. Never replay automatically.";
             c.discordDirty = true;
             c.deliveryAttempts = 0;
         }
@@ -150,8 +143,6 @@ public final class CaseStore implements AutoCloseable {
             row.addProperty("assessment", c.assessmentState.name());
             row.addProperty("review", c.reviewState.name());
             row.addProperty("enforcement", c.enforcement.name());
-            row.add("automaticFindings", JSON.toJsonTree(c.automaticFindings));
-            row.addProperty("automaticEnforcement", c.automaticEnforcement.name());
             row.add("findings", JSON.toJsonTree(c.assessment == null ? List.of() : c.assessment.findings()));
             row.add("audit", JSON.toJsonTree(c.audit));
             lines.add(row.toString());
@@ -168,7 +159,8 @@ public final class CaseStore implements AutoCloseable {
         ensureOpen();
         int deleted = 0;
         for (ModerationCase c : List.copyOf(cases.values())) {
-            if (c.created >= cutoff || unfinished(c.enforcement) || unfinished(c.automaticEnforcement) || busy.test(c.id)) {
+            if (c.created >= cutoff || c.enforcement == Enforcement.READY || c.enforcement == Enforcement.DISPATCHING
+                    || busy.test(c.id)) {
                 continue;
             }
             try {
@@ -180,10 +172,6 @@ public final class CaseStore implements AutoCloseable {
             deleted++;
         }
         return deleted;
-    }
-
-    private static boolean unfinished(Enforcement e) {
-        return e == Enforcement.READY || e == Enforcement.DISPATCHING;
     }
 
     private void ensureOpen() {
