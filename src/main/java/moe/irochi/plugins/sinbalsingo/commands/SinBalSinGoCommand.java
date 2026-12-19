@@ -12,6 +12,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 public class SinBalSinGoCommand implements CommandExecutor, TabCompleter {
 
@@ -55,6 +56,7 @@ public class SinBalSinGoCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                       @NotNull String label, @NotNull String[] args) {
-        return args.length == 1 ? List.of("reload", "status", "export", "retry") : List.of();
+        if (args.length != 1) return List.of();
+        return Stream.of("reload", "status", "export", "retry").filter(c -> c.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
     }
 }

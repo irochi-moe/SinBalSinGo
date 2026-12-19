@@ -50,7 +50,9 @@ public class ReportCommand implements CommandExecutor, TabCompleter {
         }
 
         List<ChatHistory.Entry> context = plugin.getChatHistory().snapshotFor(target, reporter.getName(), plugin.getContextMaxEntries());
-        ChatHistory.Entry identity = context.stream().filter(e -> e.sender().equalsIgnoreCase(target))
+        // A kill with an unnamed weapon holds no words, so it alone is nothing to report.
+        ChatHistory.Entry identity = context.stream()
+                .filter(e -> e.sender().equalsIgnoreCase(target) && !e.message().isBlank())
                 .reduce((first, last) -> last).orElse(null);
         if (identity == null) {
             reporter.sendMessage(lang.get(reporter, "report.no-history",

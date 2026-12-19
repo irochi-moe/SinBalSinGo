@@ -3,6 +3,7 @@ package moe.irochi.plugins.sinbalsingo.listeners;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import moe.irochi.plugins.sinbalsingo.SinBalSinGo;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -80,8 +81,9 @@ public class ChatLogListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
-        // MONITOR sees the final state: a command that is not cancelled runs, so its whisper was sent.
-        Delivery delivery = delivery(event.isCancelled(), false, player.getUniqueId());
+        // MONITOR sees the final state: a command that is not cancelled runs, so its whisper was sent. Such a command
+        // has no block reason of its own, and must not take the one an async chat message is about to read.
+        Delivery delivery = event.isCancelled() ? delivery(true, false, player.getUniqueId()) : Delivery.SENT;
         if (delivery == null) return;
 
         String raw = stripNamespace(event.getMessage());
@@ -124,10 +126,16 @@ public class ChatLogListener implements Listener {
         Player killer = victim.getKiller();
         if (killer == null || killer.getUniqueId().equals(victim.getUniqueId())) return;
 
-        ItemMeta meta = killer.getInventory().getItemInMainHand().getItemMeta();
-        String weaponName = meta != null && meta.hasDisplayName()
-                ? PLAIN.serialize(meta.displayName()) : "";
-        plugin.getChatHistory().addKill(killer.getUniqueId(), killer.getName(), victim.getName(), weaponName);
+        String victimName = victim.getName();
+        Runnable log = () -> {
+            ItemMeta meta = killer.getInventory().getItemInMainHand().getItemMeta();
+            String weaponName = meta != null && meta.hasDisplayName()
+                    ? PLAIN.serialize(meta.displayName()) : "";
+            plugin.getChatHistory().addKill(killer.getUniqueId(), killer.getName(), victimName, weaponName);
+        };
+        // On Folia this runs on the victim's region thread, and the killer's inventory belongs to the killer's.
+        if (Bukkit.isOwnedByCurrentRegion(killer)) log.run();
+        else killer.getScheduler().run(plugin, task -> log.run(), null);
     }
 
     @EventHandler

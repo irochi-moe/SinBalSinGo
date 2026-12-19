@@ -59,9 +59,13 @@ public final class SinBalSinGo extends JavaPlugin {
 
         ChatLogListener chatLogListener = new ChatLogListener(this);
         getServer().getPluginManager().registerEvents(chatLogListener, this);
-        if (getServer().getPluginManager().getPlugin("GuRoYeokSiBal") != null) {
-            getServer().getPluginManager().registerEvents(new GuRoYeokSiBalHook(chatLogListener), this);
-            getLogger().info("GuRoYeokSiBal 감지 — 차단 사유·공개 채널 연동 활성화");
+        if (getServer().getPluginManager().isPluginEnabled("GuRoYeokSiBal")) {
+            try {
+                getServer().getPluginManager().registerEvents(new GuRoYeokSiBalHook(chatLogListener), this);
+                getLogger().info("GuRoYeokSiBal 감지 — 차단 사유·공개 채널 연동 활성화");
+            } catch (LinkageError old) {
+                getLogger().warning("GuRoYeokSiBal이 v1.2보다 오래되어 연동하지 않습니다.");
+            }
         }
         register("report", new ReportCommand(this));
         register("sinbalsingo", new SinBalSinGoCommand(this));
@@ -100,8 +104,8 @@ public final class SinBalSinGo extends JavaPlugin {
     }
 
     private List<AiProvider> buildProviders() {
-        int maxTokens = getConfig().getInt("ai.max-tokens");
-        int timeout = getConfig().getInt("ai.timeout-seconds");
+        int maxTokens = Math.max(1, getConfig().getInt("ai.max-tokens"));
+        int timeout = Math.max(1, getConfig().getInt("ai.timeout-seconds"));
         AiProvider gemini = new GeminiProvider(httpClient,
                 getConfig().getString("ai.gemini.api-key"),
                 getConfig().getString("ai.gemini.model"),

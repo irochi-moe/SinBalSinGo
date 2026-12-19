@@ -7,6 +7,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public interface AiProvider {
 
@@ -31,9 +32,10 @@ public interface AiProvider {
                 .headers(headers)
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
+        // The request timeout ends once the headers arrive; a body that then stalls would leave its case waiting forever.
         return http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).thenApply(response -> {
             if (response.statusCode() != 200) throw new IllegalStateException("HTTP " + response.statusCode());
             return response.body();
-        });
+        }).orTimeout(timeoutSeconds + 10L, TimeUnit.SECONDS);
     }
 }

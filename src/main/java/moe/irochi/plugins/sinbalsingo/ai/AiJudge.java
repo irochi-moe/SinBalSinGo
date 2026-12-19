@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
@@ -62,8 +63,13 @@ public class AiJudge {
             request = CompletableFuture.failedFuture(e);
         }
         return request.thenApply(text -> Assessment.parse(text, context, target)).whenComplete((a, e) -> {
-            // Provider errors may contain credentials or submitted evidence. Never log their body/message.
-            if (e != null) logger.warning(p.name() + " 심사 실패");
+            // Provider errors may contain credentials or submitted evidence. Never log their body/message: only the
+            // exception's class, and the status code post() itself wrote.
+            if (e == null) return;
+            Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+            String status = cause instanceof IllegalStateException && String.valueOf(cause.getMessage()).matches("HTTP \\d+")
+                    ? cause.getMessage() : cause.getClass().getSimpleName();
+            logger.warning(p.name() + " 심사 실패 (" + status + ")");
         });
     }
 }
