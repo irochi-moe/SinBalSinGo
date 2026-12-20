@@ -16,7 +16,8 @@ public class GuRoYeokSiBalHook implements Listener {
         GuRoYeokSiBal guroYeokSiBal =
                 (GuRoYeokSiBal) Bukkit.getPluginManager().getPlugin("GuRoYeokSiBal");
         chatLog.setPublicChatCheck(guroYeokSiBal::shouldFilter);
-        chatLog.setResendsCancelledChat(guroYeokSiBal::resendsCancelledChat);
+        // Not resendsCancelledChat(): it answers for the legacy chat event, not the AsyncChatEvent this log reads.
+        chatLog.setResendsCancelledChat(() -> guroYeokSiBal.isAzuriteHooked() || guroYeokSiBal.isCMIHooked());
     }
 
     @EventHandler
