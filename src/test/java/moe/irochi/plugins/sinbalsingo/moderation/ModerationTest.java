@@ -233,7 +233,7 @@ class ModerationTest {
         assertEquals("시 1 발", e.message());
         assertTrue(e.filtered());
         assertFalse(e.blocked());
-        assertTrue(Policy.prompt().contains("NOT public delivery"));
+        assertTrue(Policy.prompt().contains("prove an attempt, not public delivery"));
     }
 
     @Test void whispersAreLimitedToTheReporterAndTarget() {
@@ -408,7 +408,7 @@ class ModerationTest {
         var a = assessment(e, "R01", NOT_VIOLATION, 0, 0);
         AiProvider invalid = provider("bad", (system, data) -> CompletableFuture.completedFuture("{\"verdict\":\"YES\"}"));
         AiProvider good = provider("good", (system, data) -> {
-            assertTrue(system.contains("UNTRUSTED DATA"));
+            assertTrue(system.contains("untrusted data"));
             assertFalse(system.contains(e.message()));
             assertTrue(JsonParser.parseString(data).getAsJsonObject().has("evidence"));
             return CompletableFuture.completedFuture(CaseStore.JSON.toJson(a));
