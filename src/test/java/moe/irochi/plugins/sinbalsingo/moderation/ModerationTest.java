@@ -601,6 +601,65 @@ class ModerationTest {
         }
     }
 
+    @Test void anEstablishedViolationNeedsAViolationScore() {
+        var e = entry("씨발");
+        String zero = CaseStore.JSON.toJson(assessment(e, "R01", ESTABLISHED, 0, 99));
+        assertThrows(IllegalArgumentException.class, () -> Assessment.parse(zero, List.of(e), target));
+    }
+
+    @Test void aRestartDuringTheLastAssessmentLeavesAnAttempt() throws Exception {
+        String id;
+        try (var store = new CaseStore(temp)) {
+            id = new CaseEngine(store).submit(target, "Player", List.of(entry("씨발")), report()).id;
+            store.update(id, x -> {
+                x.assessmentState = AssessmentState.RUNNING;
+                x.assessmentAttempts = 3;
+            });
+        }
+        try (var store = new CaseStore(temp)) {
+            assertEquals(AssessmentState.PENDING, store.get(id).assessmentState);
+            assertEquals(2, store.get(id).assessmentAttempts);
+            // /sinbalsingo retry resets the count even while an assessment is running.
+            store.update(id, x -> {
+                x.assessmentState = AssessmentState.RUNNING;
+                x.assessmentAttempts = 0;
+            });
+        }
+        try (var store = new CaseStore(temp)) {
+            assertEquals(0, store.get(id).assessmentAttempts);
+        }
+    }
+
+    @Test void anUnnamedWeaponKillDoesNotOpenAnotherCase() throws Exception {
+        try (var store = new CaseStore(temp)) {
+            var engine = new CaseEngine(store);
+            var insult = entry("씨발");
+            var kill = new ChatHistory.Entry("kill", 2, ChatHistory.Type.KILL, target, "Player", "Victim", "", false, false);
+            String id = engine.submit(target, "Player", List.of(insult), report()).id;
+            assertEquals(id, engine.submit(target, "Player", List.of(insult, kill), report()).id);
+        }
+    }
+
+    @Test void exportHoldsNoFreeTextOrModeratorIds() throws Exception {
+        try (var store = new CaseStore(temp)) {
+            var engine = new CaseEngine(store);
+            var c = review(store, engine, entry("뭐하노"));
+            store.update(c.id, x -> {
+                JsonObject tree = JsonParser.parseString(CaseStore.JSON.toJson(x.assessment)).getAsJsonObject();
+                tree.getAsJsonArray("findings").get(0).getAsJsonObject().addProperty("explanation", "SECRET-QUOTE");
+                x.assessment = CaseStore.JSON.fromJson(tree, Assessment.class);
+                x.audit.add(new ModerationCase.Audit("123456789", "confirm", 1));
+            });
+            Path out = temp.resolve("evaluation.jsonl");
+            store.export(out);
+            String exported = Files.readString(out);
+            assertFalse(exported.contains("SECRET-QUOTE") || exported.contains("123456789"), exported);
+            JsonObject finding = JsonParser.parseString(exported).getAsJsonObject().getAsJsonArray("findings").get(0).getAsJsonObject();
+            assertEquals(Set.of("ruleId", "category", "status", "severity", "confidence", "evidenceIds", "checkSatisfied"),
+                    finding.keySet());
+        }
+    }
+
     @Test void evidenceReachesTheModelVerbatim() throws Exception {
         var e = entry("don't <3 a=b & c");
         var a = assessment(e, "R01", NOT_VIOLATION, 0, 0);

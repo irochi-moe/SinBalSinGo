@@ -156,15 +156,18 @@ public final class ModerationService implements AutoCloseable {
         });
     }
 
-    private void tick() {
+    public void tick() {
         long now = System.currentTimeMillis();
         for (ModerationCase c : store.all()) {
+            // Work still queued at shutdown must not claim a punishment the server can no longer run.
+            if (!plugin.isEnabled()) return;
             if (c.enforcement == Enforcement.READY) enforce(c.id);
             if (c.pending() && c.assessmentState != AssessmentState.COMPLETE && c.assessmentAttempts < maxAttempts
                     && now >= c.retryAfter && assessing.add(c.id)) {
                 assess(c);
             }
-            if (c.assessmentState == AssessmentState.COMPLETE && c.chosen != null
+            // Waiting for the connection must not use up the delivery attempts.
+            if (bot.isConnected() && c.assessmentState == AssessmentState.COMPLETE && c.chosen != null
                     && (c.discordMessage.isEmpty() || c.discordDirty || !c.discordThreadPosted)
                     && c.deliveryAttempts < maxAttempts && now >= c.retryAfter && delivering.add(c.id)) {
                 deliver(c.id);
@@ -251,6 +254,7 @@ public final class ModerationService implements AutoCloseable {
                             .forEach(reporter -> feedback(reporter, "action-taken"));
                 }
                 notifyStaff(resolved);
+                tick();
             });
         });
     }

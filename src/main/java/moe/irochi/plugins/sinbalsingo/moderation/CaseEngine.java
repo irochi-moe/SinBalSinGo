@@ -31,7 +31,8 @@ public final class CaseEngine {
         Set<String> fresh = new HashSet<>(targetIds);
         List<ModerationCase> prior = store.all().stream().filter(c -> c.target.equals(target)).toList();
         prior.forEach(c -> fresh.removeAll(c.fresh));
-        if (fresh.isEmpty()) {
+        // A kill with an unnamed weapon holds no words, so it alone does not open a new case.
+        if (evidence.stream().noneMatch(e -> fresh.contains(e.id()) && !e.message().isBlank())) {
             ModerationCase existing = prior.stream().filter(c -> c.fresh.stream().anyMatch(targetIds::contains))
                     .max(Comparator.comparingLong(c -> c.created)).orElseThrow();
             return store.update(existing.id, c -> {

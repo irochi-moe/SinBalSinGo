@@ -2,6 +2,7 @@ package moe.irochi.plugins.sinbalsingo;
 
 import moe.irochi.plugins.sinbalsingo.ai.AiJudge;
 import moe.irochi.plugins.sinbalsingo.ai.AiProvider;
+import moe.irochi.plugins.sinbalsingo.ai.ClaudeProvider;
 import moe.irochi.plugins.sinbalsingo.ai.GeminiProvider;
 import moe.irochi.plugins.sinbalsingo.ai.OpenAiProvider;
 import moe.irochi.plugins.sinbalsingo.commands.ReportCommand;
@@ -106,21 +107,24 @@ public final class SinBalSinGo extends JavaPlugin {
     private List<AiProvider> buildProviders() {
         int maxTokens = Math.max(1, getConfig().getInt("ai.max-tokens"));
         int timeout = Math.max(1, getConfig().getInt("ai.timeout-seconds"));
-        AiProvider gemini = new GeminiProvider(httpClient,
-                getConfig().getString("ai.gemini.api-key"),
-                getConfig().getString("ai.gemini.model"),
-                maxTokens, timeout,
-                getConfig().getString("ai.gemini.thinking-level"),
-                getConfig().getBoolean("ai.gemini.safety-block-none"));
-        AiProvider openai = new OpenAiProvider(httpClient,
-                getConfig().getString("ai.openai.api-key"),
-                getConfig().getString("ai.openai.model"),
-                maxTokens, timeout,
-                getConfig().getString("ai.openai.reasoning-effort"));
+        List<AiProvider> providers = List.of(
+                new GeminiProvider(httpClient, trimmed("ai.gemini.api-key"), trimmed("ai.gemini.model"), maxTokens, timeout,
+                        trimmed("ai.gemini.thinking-level"), getConfig().getBoolean("ai.gemini.safety-block-none")),
+                new ClaudeProvider(httpClient, trimmed("ai.claude.api-key"), trimmed("ai.claude.model"), maxTokens, timeout,
+                        trimmed("ai.claude.effort")),
+                new OpenAiProvider(httpClient, trimmed("ai.openai.api-key"), trimmed("ai.openai.model"), maxTokens, timeout,
+                        trimmed("ai.openai.reasoning-effort")));
 
-        boolean openaiFirst = "OPENAI".equalsIgnoreCase(getConfig().getString("ai.primary-provider"));
-        List<AiProvider> ordered = openaiFirst ? List.of(openai, gemini) : List.of(gemini, openai);
+        String primary = trimmed("ai.primary-provider");
+        if (providers.stream().noneMatch(p -> p.name().equalsIgnoreCase(primary))) {
+            getLogger().warning("ai.primary-provider를 알 수 없어 GEMINI를 먼저 사용합니다: " + primary);
+        }
+        List<AiProvider> ordered = AiJudge.primaryFirst(providers, primary);
         return getConfig().getBoolean("ai.fallback-enabled") ? ordered : List.of(ordered.get(0));
+    }
+
+    private String trimmed(String key) {
+        return getConfig().getString(key).trim();
     }
 
     public void reloadPluginConfig() {

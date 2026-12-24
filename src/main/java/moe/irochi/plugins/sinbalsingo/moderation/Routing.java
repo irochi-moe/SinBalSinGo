@@ -60,10 +60,7 @@ public final class Routing {
         return f.status() != Assessment.Status.NOT_VIOLATION && f.evidenceIds().stream().anyMatch(fresh::contains);
     }
 
-    /**
-     * Whether a finding may be punished without a moderator. Assessment.parse has already rejected an established
-     * finding with open questions, alternatives, missing context, an applicable exception or an unmet rule check.
-     */
+    /** Whether a finding may be punished without a moderator. Assessment.parse has already rejected contradictory ones. */
     private static boolean isClear(Assessment.Finding f, List<ChatHistory.Entry> evidence, Config config) {
         return f.status() == Assessment.Status.ESTABLISHED && Policy.rule(f.ruleId()).autoEligible()
                 && config.automaticRules().contains(f.ruleId()) && f.confidence() >= config.confidence()

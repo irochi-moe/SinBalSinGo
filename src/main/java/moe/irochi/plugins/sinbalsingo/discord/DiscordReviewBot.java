@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 
 /** Gateway bot runs in the plugin; no inbound HTTP endpoint and no message-content intent. */
 public final class DiscordReviewBot extends ListenerAdapter implements AutoCloseable {
@@ -36,9 +37,9 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
         this.service = service;
         var cfg = plugin.getConfig();
         view = new ReviewMessage("ko".equals(cfg.getString("discord.language")));
-        guild = cfg.getString("discord.guild-id");
-        channel = cfg.getString("discord.channel-id");
-        roles = Set.copyOf(cfg.getStringList("discord.moderator-role-ids"));
+        guild = cfg.getString("discord.guild-id").trim();
+        channel = cfg.getString("discord.channel-id").trim();
+        roles = cfg.getStringList("discord.moderator-role-ids").stream().map(String::trim).collect(Collectors.toSet());
         String token = cfg.getString("discord.token").trim();
 
         List<String> missing = new ArrayList<>();
@@ -65,8 +66,12 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
         return jda != null;
     }
 
+    public boolean isConnected() {
+        return jda != null && jda.getStatus() == JDA.Status.CONNECTED;
+    }
+
     public CompletableFuture<Void> deliver(ModerationCase c) {
-        if (jda == null || jda.getStatus() != JDA.Status.CONNECTED) {
+        if (!isConnected()) {
             return CompletableFuture.failedFuture(new IllegalStateException("Discord에 연결되어 있지 않습니다."));
         }
         TextChannel destination = jda.getTextChannelById(channel);
@@ -156,7 +161,10 @@ public final class DiscordReviewBot extends ListenerAdapter implements AutoClose
                 throw e;
             }
             hook.editOriginal(result).setAllowedMentions(List.of()).queue();
-            if (decided != null) service.notifyStaff(decided);
+            if (decided != null) {
+                service.notifyStaff(decided);
+                service.tick();
+            }
         }));
     }
 

@@ -68,7 +68,7 @@ public record Assessment(List<Finding> findings) {
             }
             if (f.status == Status.ESTABLISHED && (!f.questions.isEmpty() || !f.alternatives.isEmpty()
                     || !f.missingContext.isEmpty() || f.exceptions.stream().anyMatch(ExceptionCheck::applies)
-                    || !f.checkSatisfied)) {
+                    || !f.checkSatisfied || f.severity < 10)) {
                 throw new IllegalArgumentException("contradictory established finding");
             }
         }
@@ -118,7 +118,7 @@ public record Assessment(List<Finding> findings) {
         };
     }
 
-    // Deliberately strict subset of JSON Schema used by both providers; rejects coercions and unknown keys.
+    // Deliberately strict subset of JSON Schema used by every provider; rejects coercions and unknown keys.
     private static void validate(JsonElement value, JsonObject schema) {
         switch (schema.get("type").getAsString()) {
             case "object" -> {

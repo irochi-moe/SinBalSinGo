@@ -5,6 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import moe.irochi.plugins.sinbalsingo.moderation.Policy;
 
 import java.net.http.HttpClient;
@@ -56,11 +57,13 @@ public record GeminiProvider(HttpClient http, String apiKey, String model, int m
         return body.toString();
     }
 
-    private static String extractText(String body) {
+    static String extractText(String body) {
         JsonArray candidates = JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("candidates");
         if (candidates == null || candidates.isEmpty()) throw new IllegalStateException("No candidates");
 
-        JsonObject content = candidates.get(0).getAsJsonObject().getAsJsonObject("content");
+        JsonObject candidate = candidates.get(0).getAsJsonObject();
+        if (!new JsonPrimitive("STOP").equals(candidate.get("finishReason"))) throw new IllegalStateException("Incomplete");
+        JsonObject content = candidate.getAsJsonObject("content");
         JsonArray parts = content != null ? content.getAsJsonArray("parts") : null;
         if (parts != null) {
             for (JsonElement element : parts) {

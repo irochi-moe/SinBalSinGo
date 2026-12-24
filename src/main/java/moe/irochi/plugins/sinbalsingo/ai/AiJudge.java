@@ -6,6 +6,7 @@ import moe.irochi.plugins.sinbalsingo.moderation.Assessment;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Report;
 import moe.irochi.plugins.sinbalsingo.moderation.Policy;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -28,6 +29,11 @@ public class AiJudge {
 
     public void configure(List<AiProvider> providers) {
         this.providers = List.copyOf(providers);
+    }
+
+    public static List<AiProvider> primaryFirst(List<AiProvider> providers, String primary) {
+        // The sort is stable and false sorts first: the primary leads, the others keep their order.
+        return providers.stream().sorted(Comparator.comparing(p -> !p.name().equalsIgnoreCase(primary))).toList();
     }
 
     public boolean isConfigured() {

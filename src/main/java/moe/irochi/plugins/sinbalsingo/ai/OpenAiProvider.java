@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import moe.irochi.plugins.sinbalsingo.moderation.Policy;
 
 import java.net.http.HttpClient;
@@ -46,11 +47,13 @@ public record OpenAiProvider(HttpClient http, String apiKey, String model,
         return body.toString();
     }
 
-    private static String extractText(String body) {
+    static String extractText(String body) {
         JsonArray choices = JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("choices");
         if (choices == null || choices.isEmpty()) throw new IllegalStateException("No choices");
 
-        JsonObject message = choices.get(0).getAsJsonObject().getAsJsonObject("message");
+        JsonObject choice = choices.get(0).getAsJsonObject();
+        if (!new JsonPrimitive("stop").equals(choice.get("finish_reason"))) throw new IllegalStateException("Incomplete");
+        JsonObject message = choice.getAsJsonObject("message");
         if (message.has("refusal") && !message.get("refusal").isJsonNull()) throw new IllegalStateException("Refused");
         if (!message.has("content") || message.get("content").isJsonNull()) throw new IllegalStateException("No content");
         return message.get("content").getAsString();

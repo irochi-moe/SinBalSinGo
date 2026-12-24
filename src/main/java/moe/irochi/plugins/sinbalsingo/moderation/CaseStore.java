@@ -2,6 +2,7 @@ package moe.irochi.plugins.sinbalsingo.moderation;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.AssessmentState;
 import moe.irochi.plugins.sinbalsingo.moderation.ModerationCase.Enforcement;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -33,7 +35,7 @@ public final class CaseStore implements AutoCloseable {
 
     private final Path directory;
     private final FileChannel lockChannel;
-    private final FileLock lock;
+    private FileLock lock;
     private boolean closed;
     private final Map<String, ModerationCase> cases = new LinkedHashMap<>();
 
@@ -41,9 +43,9 @@ public final class CaseStore implements AutoCloseable {
         this.directory = directory;
         Files.createDirectories(directory);
         lockChannel = FileChannel.open(directory.resolve("store.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        lock = lockChannel.tryLock();
-        if (lock == null) throw new IOException("다른 서버가 신고 저장소를 쓰고 있습니다: " + directory);
         try {
+            lock = lockChannel.tryLock();
+            if (lock == null) throw new IOException("다른 서버가 신고 저장소를 쓰고 있습니다: " + directory);
             load();
         } catch (Exception e) {
             close();
@@ -70,7 +72,11 @@ public final class CaseStore implements AutoCloseable {
 
     /** Settles work a restart cut short. An action that may have been dispatched is never replayed. */
     private static void recover(ModerationCase c) {
-        if (c.assessmentState == AssessmentState.RUNNING) c.assessmentState = AssessmentState.PENDING;
+        if (c.assessmentState == AssessmentState.RUNNING) {
+            c.assessmentState = AssessmentState.PENDING;
+            // The cut-short attempt does not count, or a restart during the last one would leave the case waiting forever.
+            c.assessmentAttempts = Math.max(0, c.assessmentAttempts - 1);
+        }
         if (c.enforcement == Enforcement.DISPATCHING) {
             c.enforcement = Enforcement.UNKNOWN;
             c.executionOutcome = "Restart during dispatch; verify externally. Never replay automatically.";
@@ -106,7 +112,7 @@ public final class CaseStore implements AutoCloseable {
         change.accept(c);
         persist(c);
         cases.put(id, copy(c));
-        return copy(c);
+        return c;
     }
 
     private void persist(ModerationCase c) {
@@ -132,7 +138,9 @@ public final class CaseStore implements AutoCloseable {
     }
 
     public synchronized void export(Path path) {
-        // No chat text or reporter names: the export must be safe to share for evaluation.
+        // No chat text, player names or moderator IDs: the export must be safe to share for evaluation. The AI quotes chat
+        // in its free text, so only these fields of a finding are kept.
+        Set<String> kept = Set.of("ruleId", "category", "status", "severity", "confidence", "evidenceIds", "checkSatisfied");
         List<String> lines = new ArrayList<>();
         for (ModerationCase c : cases.values()) {
             JsonObject row = new JsonObject();
@@ -143,8 +151,12 @@ public final class CaseStore implements AutoCloseable {
             row.addProperty("assessment", c.assessmentState.name());
             row.addProperty("review", c.reviewState.name());
             row.addProperty("enforcement", c.enforcement.name());
-            row.add("findings", JSON.toJsonTree(c.assessment == null ? List.of() : c.assessment.findings()));
-            row.add("audit", JSON.toJsonTree(c.audit));
+            JsonArray findings = JSON.toJsonTree(c.assessment == null ? List.of() : c.assessment.findings()).getAsJsonArray();
+            findings.forEach(f -> f.getAsJsonObject().keySet().retainAll(kept));
+            row.add("findings", findings);
+            JsonArray audit = JSON.toJsonTree(c.audit).getAsJsonArray();
+            audit.forEach(a -> a.getAsJsonObject().remove("actor"));
+            row.add("audit", audit);
             lines.add(row.toString());
         }
         try {
@@ -182,7 +194,7 @@ public final class CaseStore implements AutoCloseable {
     public synchronized void close() throws IOException {
         if (closed) return;
         closed = true;
-        lock.release();
+        if (lock != null) lock.release();
         lockChannel.close();
     }
 }
